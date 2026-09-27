@@ -1,9 +1,12 @@
 .build/
+backups/
+handoff.md
 Ghostbar.app/*
 *.dmg
 Ghostbar.icns
 Ghostbar.iconset/
 .env
+.env.*
 set_icon.sh
 .DS_Store
 extra/*

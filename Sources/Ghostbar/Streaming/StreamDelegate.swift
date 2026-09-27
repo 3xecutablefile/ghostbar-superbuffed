@@ -3,58 +3,73 @@ import WebKit
 class StreamDelegate: NSObject, URLSessionDataDelegate {
     let webView: WKWebView
     let parser:  StreamParser
-    var buffer = Data()
+    let isCurrent: () -> Bool
+    var decoder: StreamDecoder
+    var errorBody = Data()
     var httpError: String? = nil
+    private var finalized = false
 
-    init(webView: WKWebView, parser: StreamParser) {
+    init(webView: WKWebView, parser: StreamParser, isCurrent: @escaping () -> Bool) {
         self.webView = webView; self.parser = parser
+        self.isCurrent = isCurrent
+        self.decoder = StreamDecoder(isSSE: parser.isSSE)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
                     didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             httpError = "HTTP \(http.statusCode)"
         }
         completionHandler(.allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        buffer.append(data)
-        if httpError != nil { return }
-        let str   = String(data: buffer, encoding: .utf8) ?? ""
-        let lines = str.components(separatedBy: "\n")
-        for (i, line) in lines.enumerated() {
-            guard !line.isEmpty, i < lines.count - 1 else { continue }
+        guard !finalized else { return }
+        if httpError != nil {
+            errorBody.append(contentsOf: data.prefix(max(0, 8192 - errorBody.count)))
+            return
+        }
+        deliver(decoder.feed(data))
+        if parser.isComplete { finish(session, error: nil) }
+    }
+
+    private func deliver(_ lines: [String]) {
+        for line in lines {
             if let token = parser.token(from: line) {
-                let escaped = token
-                    .replacingOccurrences(of: "\\", with: "\\\\")
-                    .replacingOccurrences(of: "`", with: "\\`")
-                    .replacingOccurrences(of: "$", with: "\\$")
                 DispatchQueue.main.async {
-                    self.webView.evaluateJavaScript("appendToken(`\(escaped)`)", completionHandler: nil)
+                    guard self.isCurrent() else { return }
+                    self.webView.evaluateJavaScript("appendToken(\(jsonString([token]))[0])", completionHandler: nil)
                 }
             }
+            if parser.isComplete { break }
         }
-        buffer = lines.last.flatMap { $0.isEmpty ? nil : $0.data(using: .utf8) } ?? Data()
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        var isError = error != nil
-        var msg: String? = nil
+        finish(session, error: error)
+    }
+
+    private func finish(_ session: URLSession, error: Error?) {
+        guard !finalized else { return }
+        finalized = true
+        if httpError == nil { deliver(decoder.finish()) }
+        var msg = error?.localizedDescription ?? parser.errorMessage
         if let e = httpError {
-            isError = true
-            let body = String(data: buffer, encoding: .utf8) ?? ""
-            let detail = body.prefix(200).trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = (try? JSONSerialization.jsonObject(with: errorBody)) as? [String: Any]
+            let detail = ((body?["error"] as? [String: Any])?["message"] as? String
+                ?? String(data: errorBody, encoding: .utf8) ?? "").prefix(500)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             msg = detail.isEmpty ? e : "\(e): \(detail)"
         }
+        let sourceJSON = (try? String(data: JSONSerialization.data(withJSONObject: parser.sources), encoding: .utf8)) ?? "[]"
+        session.invalidateAndCancel()
         DispatchQueue.main.async {
+            guard self.isCurrent() else { return }
             if let m = msg {
-                let esc = m.replacingOccurrences(of: "\\", with: "\\\\")
-                           .replacingOccurrences(of: "'", with: "\\'")
-                self.webView.evaluateJavaScript("appendToken('\(esc)')", completionHandler: nil)
+                self.webView.evaluateJavaScript("appendToken(\(jsonString(["\n\n" + m]))[0])", completionHandler: nil)
             }
-            self.webView.evaluateJavaScript("endStream(\(isError))", completionHandler: nil)
+            self.webView.evaluateJavaScript("receiveSources(\(sourceJSON));endStream(\(msg != nil))", completionHandler: nil)
         }
     }
 }

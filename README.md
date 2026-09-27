@@ -1,256 +1,145 @@
-<div align="center">
+# Ghostbar Web Search
 
-<img src="https://img.shields.io/badge/macOS-13%2B-black?style=flat-square&logo=apple&logoColor=white" />
-<img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat-square&logo=swift&logoColor=white" />
-<img src="https://img.shields.io/badge/No_Electron-✓-green?style=flat-square" />
-<img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" />
-<img src="https://img.shields.io/github/stars/rbc33/Ghostbar?style=flat-square&color=yellow" />
+A modified version of [rbc33/Ghostbar](https://github.com/rbc33/Ghostbar), with
+optional OpenAI/Azure web search, streaming answers, and clickable sources.
+The original Swift/AppKit app and its Git history are retained.
 
-<br><br>
+## What This Fork Adds
 
-# ⬡ Ghostbar
+- **Web: on/off** beside the message box. Off uses the existing chat API;
+  on uses the Responses API with the hosted `web_search` tool.
+- A **Sources** list beneath searched answers, with links that open in your
+  default browser. Markdown links in answers are clickable too.
+- Streaming that preserves UTF-8 across network chunks, handles provider errors,
+  and finishes on terminal Responses events.
+- Cancellation and retry handling that keeps the original search mode.
+- A runnable regression check using the actual WKWebView.
 
-### The only native Swift macOS Cluely alternative.
+Web search requires a model and endpoint supporting the Responses API's
+`web_search` tool. An OpenAI-compatible Chat Completions endpoint alone is not
+enough. Requests use your configured API key, and provider usage charges apply.
 
-*No Electron. No subscription. No cloud. Just Swift.*  
-*AI invisible to screen sharing — Zoom, Teams, Meet, OBS.*
+## Build and Run
 
-<br>
-
-[**Download DMG**](https://github.com/rbc33/Ghostbar/releases) · [**Homebrew**](#install-via-homebrew) · [**Build from source**](#install) · [**Report bug**](https://github.com/rbc33/Ghostbar/issues)
-
-</div>
-
----
-
-## Why Ghostbar over Pluely, Natively, or Vysper?
-
-Every other Cluely alternative is built on **Electron or Tauri** — that means a bundled Chromium browser, 200–500MB of RAM just to open, and slow startup times.
-
-Ghostbar is written in **native Swift using AppKit**. It starts instantly, uses minimal memory, and feels like a real macOS app — because it is one.
-
-| | Ghostbar | Pluely | Natively | Vysper |
-|---|---|---|---|---|
-| **Tech** | ✅ Native Swift | Tauri/Rust | Electron | Electron |
-| **macOS only** | ✅ Purpose-built | ❌ Cross-platform | ❌ Cross-platform | ❌ Cross-platform |
-| **Ollama / local LLMs** | ✅ | ⚠️ Partial | ✅ | ❌ |
-| **Free** | ✅ Always | ✅ | ✅ Free tier | ✅ |
-| **No subscription** | ✅ | ✅ | ⚠️ Premium tier | ✅ |
-| **Open source** | ✅ MIT | ✅ | ✅ | ✅ |
-| **No telemetry** | ✅ Zero | ⚠️ | ⚠️ Limited | ❓ |
-| **Voice input** | ✅ On-device | ❌ | ✅ | ❌ |
-| **App size** | ✅ ~5MB | ~10MB | ~150MB | ~200MB |
-
----
-
-## What is Ghostbar?
-
-A macOS menu bar AI client that is **completely invisible to screen capture**.
-
-Zoom, Google Meet, Microsoft Teams, OBS, QuickTime, Cmd+Shift+5 — none of them see it. It only exists on your physical display.
-
-```swift
-// The entire secret. One native AppKit API.
-window.sharingType = .none
-```
-
-No hacks. No injection. A public, documented Apple API that removes the window from the display capture pipeline before any recording tool can touch it.
-
----
-
-## Use cases
-
-**Technical interviews**  
-LeetCode, HackerRank, take-home assessments. Ask for hints, complexity analysis, edge cases — all while sharing your screen. The interviewer sees your code. They don't see Ghostbar.
-
-**Live coding demos**  
-Presenting to a client or team? Use AI to look up syntax, generate boilerplate, or sanity-check logic in real time. Nobody notices.
-
-**Work calls & meetings**  
-Prepare answers on the fly. Summarize what was just said. Draft a response before you speak.
-
-**System design interviews**  
-Ask for architecture patterns, trade-offs, scalability approaches instantly.
-
-**Local & private**  
-Pair with Ollama or LM Studio for fully on-device inference. Nothing leaves your machine.
-
----
-
-## Tested invisible in ✅
-
-| Tool | Status |
-|---|---|
-| Zoom | ✅ Invisible |
-| Google Meet (Chrome) | ✅ Invisible |
-| Microsoft Teams | ✅ Invisible |
-| OBS Studio | ✅ Invisible |
-| QuickTime screen recording | ✅ Invisible |
-| macOS Cmd+Shift+5 | ✅ Invisible |
-
----
-
-## Features
-
-| | |
-|---|---|
-| 🫥 **Invisible by default** | Hidden from every screen capture tool on macOS |
-| 🍎 **Menu bar only** | No Dock icon. No trace. Appears as **⬡** |
-| 🤖 **Multi-backend** | Ollama, OpenAI, Claude, OpenRouter, NVIDIA NIM, LM Studio, llama.cpp |
-| 🎙 **Voice input** | On-device transcription via whisper-cpp |
-| 📸 **Screenshot analysis** | Capture your screen → attach to message. Model sees it, recorder doesn't. |
-| 🔒 **Zero telemetry** | No analytics, no cloud, no tracking |
-| ⚡ **Instant startup** | Native Swift — no Chromium, no Electron overhead |
-
----
-
-## Install via Homebrew
+Requirements: macOS 13 or later and Xcode Command Line Tools with Swift 5.9+.
+Builds use your Mac's native architecture.
 
 ```bash
-brew tap rbc33/ghostbar
-brew install --cask ghostbar
-```
-
-> **Note:** Ghostbar is not notarized. On first launch, right-click → Open → Open anyway.
-
----
-
-## Install
-
-**Option A — DMG (fastest)**
-
-Download [`Ghostbar-v1.0.2.dmg`](https://github.com/rbc33/Ghostbar/releases), drag to Applications, open.
-
-**Option B — Homebrew**
-
-```bash
-brew tap rbc33/ghostbar
-brew install --cask ghostbar
-```
-
-**Option C — Build from source**
-
-```bash
-# Requirements: macOS 13+, Xcode Command Line Tools
-xcode-select --install
-
-git clone https://github.com/rbc33/Ghostbar.git && cd Ghostbar
+git clone https://github.com/3xecutablefile/ghostbar-web-search.git
+cd ghostbar-web-search
 bash build.sh
 open Ghostbar.app
 ```
 
-The **⬡** icon appears in your menu bar. Click → **Open chat**.
+The script produces `Ghostbar.app` and a DMG. To install, quit any running
+Ghostbar instance and copy the app into Applications. The build is ad-hoc signed,
+not notarized; macOS may require **Privacy & Security → Open Anyway** on first launch.
 
----
+The menu-bar hexagon opens chat and Settings. This fork retains Ghostbar's
+`com.local.ghostbar` bundle ID and therefore shares existing Ghostbar preferences.
+The upstream Homebrew cask and upstream releases do not contain this fork's changes.
 
-## How the invisibility works
+## Configure Your Provider
 
-macOS exposes a window-level API that controls whether a window participates in the display server's capture pipeline:
+Open **menu-bar hexagon → Settings**, or the gear in the chat header.
 
-```swift
-NSWindow.sharingType = .none     // excluded from all capture
-NSWindow.sharingType = .readOnly // default — visible to recorders
+| Field | OpenAI | Azure OpenAI |
+|---|---|---|
+| Backend | `OpenAI` | `OpenAI` |
+| URL | `https://api.openai.com/v1` | `https://YOUR-RESOURCE.openai.azure.com/openai/v1` |
+| API key | Your own key | Your own resource key |
+| Model | A model supporting web search | Your deployment supporting web search |
+
+Enter the base URL without `/responses` or `/chat/completions`. Click **Test**,
+refresh the model list, select a model, and **Save**. Test checks model discovery;
+send a message to verify inference. The model picker requires the exact model or
+deployment ID to appear in the endpoint's `/models` response.
+
+Click **Web: off** to enable search, then send your question. Search starts off
+when the chat page loads. Providers without the required API return an error;
+Ghostbar does not silently substitute an ordinary answer.
+
+### How Search Works
+
+With Web enabled, Ghostbar calls `POST <base URL>/responses` using:
+
+```json
+{
+  "model": "YOUR-MODEL-OR-DEPLOYMENT",
+  "input": "Your question and conversation context",
+  "tools": [{"type": "web_search"}],
+  "tool_choice": "required",
+  "stream": true,
+  "store": false
+}
 ```
 
-Setting `.none` tells the macOS compositor to exclude the window from all capture operations before any recording application, screenshot tool, or API (`CGWindowListCreateImage`, `SCStreamConfiguration`, etc.) can observe it.
+The provider executes search and supplies citation annotations. Ghostbar streams
+the text and displays those citations. Retrieval and freshness depend on the
+provider; this feature does not automate a local browser.
 
-The window renders normally on your physical display. It simply does not exist to capture pipelines.
+## Voice and Screenshots
 
----
-
-## Backends
-
-Open **⬡ → Settings…** and pick your backend:
-
-| Backend | URL | Notes |
-|---|---|---|
-| **Ollama** | `http://localhost:11434` | Local, no key |
-| **OpenAI** | `https://api.openai.com/v1` | API key required |
-| **Anthropic** | `https://api.anthropic.com/v1` | API key required |
-| **OpenRouter** | `https://openrouter.ai/api/v1` | API key required |
-| **NVIDIA NIM** | `https://integrate.api.nvidia.com/v1` | Free tier available |
-| **LM Studio** | `http://localhost:1234/v1` | Local, no key |
-| **llama.cpp** | `http://localhost:8080/v1` | Local, no key |
-
-Any OpenAI-compatible server works — select **OpenAI** and set the URL.
-
-### Free models via NVIDIA NIM
-
-1. Go to [build.nvidia.com](https://build.nvidia.com) → sign in → any model → **Get API Key**
-2. Key starts with `nvapi-`
-3. In Ghostbar: select **NVIDIA NIM**, paste key
-
-Hundreds of models (Llama, Mistral, Gemma, Qwen, DeepSeek) — no credit card required.
-
----
-
-## Voice input
+Voice transcription uses a separately installed whisper.cpp CLI and GGML model.
+For compact English transcription:
 
 ```bash
-brew install whisper-cpp
-curl -L -o /opt/homebrew/share/whisper-cpp/ggml-base.bin \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
+brew install whisper.cpp
+mkdir -p "$HOME/.ollama-chat"
+curl -fL --retry 2 \
+  'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin' \
+  -o "$HOME/.ollama-chat/ggml-small.en-q5_1.bin"
 ```
 
-Press **🎙** or **⌘⌥** → speak → press again → transcribed and sent. Fully on-device.
+This English-only model is about 190 MB. Ghostbar discovers it automatically if
+another model is not already present in a higher-priority search directory.
+Allow Microphone permission for voice and Screen Recording permission for capture.
+Transcription fills the input box; press Enter to send it.
 
-| Model | Size | Quality |
-|---|---|---|
-| `tiny` | 75 MB | Fast |
-| `base` | 150 MB | Balanced ✓ |
-| `small` | 470 MB | Better |
-| `medium` | 1.5 GB | Best |
-
----
-
-## Screenshot analysis
-
-**⌘⇧** → captures screen → attaches to next message.
-
-The model sees your screen. The screen recorder doesn't see Ghostbar.
-
-Works with any vision model: `llava`, `gpt-4o`, `gemma3`, `claude-opus-4-7`…
-
----
-
-## Keyboard shortcuts
-
-| Action | Shortcut |
+| Action | Default Shortcut |
 |---|---|
-| Send message | **Enter** |
-| New line | **Shift+Enter** |
-| Voice input | **⌘⌥** |
-| Screenshot | **⌘⇧** |
-| Close | **Cmd+W** |
+| Show/hide chat | Command+Option+M |
+| Start/stop microphone, with chat focused | Press and release Command+Option |
+| Capture screenshot, with chat focused | Press and release Command+Shift |
+| Send / new line | Enter / Shift+Enter |
 
-All shortcuts customizable in Settings.
+Shortcut bindings are editable in Settings. Screenshots require a vision-capable
+model. Screen-capture exclusion is inherited from upstream and depends on macOS
+and the capture application; universal invisibility is not verified here.
 
----
+## Data and Credentials
 
-## Privacy
+- Enter credentials in the app. This repository includes no personal provider
+  configuration, keys, conversation data, model downloads, or app backups.
+- The existing app stores its settings and API key in macOS UserDefaults, not
+  Keychain. Do not commit preference exports or local handoff files.
+- Prompts, relevant history, and attached screenshots go to your chosen provider.
+  Web-search queries are processed by that provider's search infrastructure.
+- Whisper audio transcription runs locally. The inherited chat stylesheet also
+  requests JetBrains Mono from Google Fonts, including with a local AI backend.
 
-- **No telemetry.** No analytics. No crash reporting to any server.
-- **No cloud.** Network calls go only to your configured backend.
-- **Local backends** (Ollama, llama.cpp, LM Studio) run entirely on your machine — nothing leaves it.
-- **Voice** transcription runs on-device via Whisper.
-- **Screenshots** are sent only to your configured backend.
+## Check the Changes
 
----
-
-## Contributing
-
-PRs welcome. Open an issue first for large changes.
+Run on macOS in a GUI session; no API key is needed for the regression check:
 
 ```bash
-git clone https://github.com/rbc33/Ghostbar.git
-cd Ghostbar
-open Package.swift   # Xcode opens automatically
+swift build -c release
+swiftc \
+  Sources/Ghostbar/Streaming/StreamParsers.swift \
+  Sources/Ghostbar/Streaming/StreamDelegate.swift \
+  Sources/Ghostbar/Resources/ChatHTML.swift \
+  Checks/WebSearchCheck.swift \
+  -o .build/web-search-check
+.build/web-search-check
 ```
 
----
+Checks cover SSE framing, split Unicode, citation validation/deduplication,
+terminal events, errors, existing parsers, Web controls, retry, Stop, and link
+handling in WKWebView. Live API capability was also verified on Azure; the
+in-app end-to-end test is separate from these automated checks.
 
-<div align="center">
+## Upstream
 
-Made with ⬡ — because some things should stay invisible.
-
-</div>
+Original project: [rbc33/Ghostbar](https://github.com/rbc33/Ghostbar).
+This fork started at upstream commit `7d895c0`. The inherited `index.html` is an
+archived upstream landing page; the setup instructions for this fork are above.

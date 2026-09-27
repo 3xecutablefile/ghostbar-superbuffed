@@ -6,6 +6,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
     let recorder = AudioRecorder()
     var isRecording = false
     var currentStreamSession: URLSession?
+    var currentStreamID: UUID?
     var storedScreenshot: String? = nil
 
     init(frame: NSRect = .zero) {
@@ -15,7 +16,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         view = WKWebView(frame: frame, configuration: config)
         view.setValue(false, forKey: "drawsBackground")
         super.init()
-        for name in ["sendMessage","loadModels","startRecording","stopRecording","stopStream","checkWhisper","closeWindow","captureScreen","clearScreenshot","initModel","openSettings"] {
+        for name in ["sendMessage","loadModels","startRecording","stopRecording","stopStream","checkWhisper","closeWindow","captureScreen","clearScreenshot","initModel","openSettings","openSource"] {
             cc.add(self, name: name)
         }
         loadHTML()
@@ -30,7 +31,13 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
                   let model = body["model"] as? String else { return }
             let useScreenshot = (body["screenshot"] as? NSNumber)?.boolValue == true
             let img = useScreenshot ? storedScreenshot : nil
-            streamResponse(messages: messages, model: model, image: img)
+            let webSearch = body["webSearch"] as? Bool ?? false
+            streamResponse(messages: messages, model: model, image: img, webSearch: webSearch)
+        case "openSource":
+            guard let raw = message.body as? String, let url = URL(string: raw),
+                  let host = url.host, !host.isEmpty,
+                  ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return }
+            NSWorkspace.shared.open(url)
         case "captureScreen":
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self = self else { return }
@@ -60,9 +67,9 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
                 (NSApp.delegate as? AppDelegate)?.configureBackend()
             }
         case "stopStream":
+            currentStreamID = nil
             currentStreamSession?.invalidateAndCancel()
             currentStreamSession = nil
-            DispatchQueue.main.async { self.view.evaluateJavaScript("endStream()", completionHandler: nil) }
         case "stopRecording":
             guard isRecording else { return }
             isRecording = false
@@ -143,6 +150,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
 
     func fetchModels() {
         let cfg = BackendConfig.current
+        view.evaluateJavaScript("setWebSearchAvailable(\(cfg.type == .openai))", completionHandler: nil)
         switch cfg.type {
         case .ollama:      fetchOllamaModels(cfg: cfg)
         case .openai:      fetchOpenAIModels(cfg: cfg)
@@ -196,11 +204,19 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         }.resume()
     }
 
-    func streamResponse(messages: [[String: Any]], model: String, image: String? = nil) {
+    func streamResponse(messages: [[String: Any]], model: String, image: String? = nil, webSearch: Bool = false) {
         let cfg = BackendConfig.current
         var msgs = messages
         if let sp = UserDefaults.standard.string(forKey: "systemPrompt"), !sp.isEmpty {
             msgs.insert(["role": "system", "content": sp], at: 0)
+        }
+        if webSearch {
+            guard cfg.type == .openai else {
+                view.evaluateJavaScript("appendToken('Web search requires an OpenAI or Azure Responses endpoint.');endStream(true)", completionHandler: nil)
+                return
+            }
+            streamWebSearch(messages: msgs, model: model, cfg: cfg, image: image)
+            return
         }
         switch cfg.type {
         case .ollama:     streamOllama(messages: msgs, model: model, cfg: cfg, image: image)
@@ -275,11 +291,42 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         startStream(req: req, parser: AnthropicStreamParser())
     }
 
+    func streamWebSearch(messages: [[String: Any]], model: String, cfg: BackendConfig, image: String?) {
+        let base = cfg.url.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(base)/responses"), url.host != nil,
+              ["http", "https"].contains(url.scheme ?? "") else {
+            view.evaluateJavaScript("appendToken('Invalid Responses endpoint URL.');endStream(true)", completionHandler: nil)
+            return
+        }
+        var input = messages
+        if let image, let last = input.indices.last, let text = input[last]["content"] as? String {
+            input[last]["content"] = [
+                ["type": "input_text", "text": text],
+                ["type": "input_image", "image_url": "data:image/png;base64,\(image)"]
+            ]
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        if !cfg.apiKey.isEmpty { req.setValue("Bearer \(cfg.apiKey)", forHTTPHeaderField: "Authorization") }
+        // ponytail: reuse the provider's hosted search; no proxy or second API key.
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "model": model, "input": input, "stream": true, "store": false,
+            "tools": [["type": "web_search"]], "tool_choice": "required"
+        ])
+        startStream(req: req, parser: ResponsesStreamParser())
+    }
+
     func startStream(req: URLRequest, parser: StreamParser) {
         currentStreamSession?.invalidateAndCancel()
+        let streamID = UUID()
+        currentStreamID = streamID
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 30  // 30s of silence = hang, abort
-        let delegate = StreamDelegate(webView: view, parser: parser)
+        config.timeoutIntervalForRequest = parser is ResponsesStreamParser ? 120 : 30
+        let delegate = StreamDelegate(webView: view, parser: parser) { [weak self] in
+            self?.currentStreamID == streamID
+        }
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         currentStreamSession = session
         session.dataTask(with: req).resume()

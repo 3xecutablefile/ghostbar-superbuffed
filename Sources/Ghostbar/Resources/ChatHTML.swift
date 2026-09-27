@@ -90,6 +90,10 @@ html,body{height:100%;background:transparent;color:var(--text);
 .body.rendered del{text-decoration:line-through;color:var(--muted)}
 .body.rendered a{color:var(--accent);text-decoration:none}
 .body.rendered a:hover{text-decoration:underline}
+.sources{margin-top:10px;padding-top:8px;border-top:1px solid var(--border);font-size:11px}
+.sources ol{padding-left:18px;margin-top:4px}
+.sources a{color:var(--user);overflow-wrap:anywhere;text-decoration:underline}
+.sources a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .msg.user .body{color:var(--user)}
 .msg.err .body{color:var(--error)}
 .cursor::after{content:'▋';color:var(--accent);animation:blink .65s step-end infinite;margin-left:1px}
@@ -115,6 +119,10 @@ html,body{height:100%;background:transparent;color:var(--text);
   font-family:var(--font);font-size:13px;padding:3px 8px;border-radius:4px;
   cursor:pointer;transition:all .15s;flex-shrink:0;margin-bottom:1px;line-height:1}
 .action-btn:hover{border-color:var(--accent);color:var(--accent)}
+#web-btn{min-height:32px;font-size:11px;color:var(--text)}
+#web-btn.on{border-color:var(--accent);color:var(--accent);background:rgba(74,222,128,.09)}
+#web-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#web-btn:disabled{opacity:.5;cursor:default}
 #mic-btn{font-size:14px;padding:3px 7px}
 #mic-btn.recording{border-color:var(--rec);color:var(--rec);animation:recpulse 1s ease-in-out infinite}
 #mic-btn.transcribing{border-color:var(--muted);color:var(--muted);cursor:default}
@@ -162,6 +170,7 @@ html,body{height:100%;background:transparent;color:var(--text);
   <div id="screenshot-indicator" title="Screenshot attached — click to remove">📎 screenshot attached</div>
   <div id="bottom">
     <textarea id="inp" placeholder="Message… (Enter to send)" rows="1"></textarea>
+    <button id="web-btn" class="action-btn" aria-pressed="false" title="Search the web with sources (OpenAI/Azure Responses)" disabled>Web: off</button>
     <button id="screenshot-btn" class="action-btn" title="Capture screen"><svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M1 4V1h4M11 1h4v3M15 10v3h-4M5 13H1v-3"/></svg></button>
     <button id="mic-btn" class="action-btn" title="Record">🎙</button>
     <button id="btn" class="action-btn">↵</button>
@@ -174,6 +183,7 @@ function setScreenshotPrompt(p) { screenshotPrompt = p; }
 let micState = 'idle', streaming = false;
 let autoScroll = true;
 let hasScreenshot = false;
+let webSearch = false, webSearchAvailable = false, lastWebSearch = false;
 let messages = [];
 const CTX_WINDOW = 20;
 let lastUserText = '';
@@ -188,7 +198,7 @@ window.webkit.messageHandlers.checkWhisper.postMessage({});
 window.webkit.messageHandlers.initModel.postMessage({});
 
 // ── Markdown ──────────────────────────────────────────────────────────────────
-function inlineMd(text) {
+function formatInline(text) {
   let s = text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
   s = s.replace(/\\*\\*\\*(.+?)\\*\\*\\*/g, '<strong><em>$1</em></strong>');
@@ -196,6 +206,21 @@ function inlineMd(text) {
   s = s.replace(/\\*([^\\s*][^*]*)\\*/g, '<em>$1</em>');
   s = s.replace(/~~(.+?)~~/g, '<del>$1</del>');
   return s;
+}
+
+function inlineMd(text) {
+  const links = /\\[([^\\]\\n]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g;
+  let out = '', start = 0;
+  for (const match of text.matchAll(links)) {
+    out += formatInline(text.slice(start, match.index));
+    const a = document.createElement('a');
+    a.textContent = match[1];
+    a.href = match[2];
+    a.rel = 'noopener noreferrer';
+    out += a.outerHTML;
+    start = match.index + match[0].length;
+  }
+  return out + formatInline(text.slice(start));
 }
 
 function renderMarkdown(src) {
@@ -286,6 +311,58 @@ document.getElementById('close-btn').addEventListener('click', () => {
 document.getElementById('settings-btn').addEventListener('click', () => {
   window.webkit.messageHandlers.openSettings.postMessage({});
 });
+
+const webBtn = document.getElementById('web-btn');
+function updateWebButton() {
+  webBtn.disabled = busy || !webSearchAvailable;
+  modelBtn.disabled = busy;
+  webBtn.classList.toggle('on', webSearch);
+  webBtn.setAttribute('aria-pressed', String(webSearch));
+  webBtn.textContent = webSearch ? 'Web: on' : 'Web: off';
+  webBtn.title = webSearchAvailable
+    ? 'Search the web with sources using your provider (billed by the provider)'
+    : 'Requires an OpenAI/Azure endpoint supporting Responses web_search';
+}
+function setWebSearchAvailable(available) {
+  webSearchAvailable = available;
+  if (!available) webSearch = false;
+  updateWebButton();
+}
+webBtn.addEventListener('click', () => {
+  webSearch = !webSearch;
+  updateWebButton();
+});
+document.getElementById('msgs').addEventListener('click', e => {
+  const link = e.target.closest('a');
+  if (!link) return;
+  e.preventDefault();
+  if (link.protocol === 'https:' || link.protocol === 'http:') {
+    window.webkit.messageHandlers.openSource.postMessage(link.href);
+  }
+});
+
+function receiveSources(sources) {
+  if (!currentBody || !sources.length) return;
+  const panel = document.createElement('div');
+  panel.className = 'sources';
+  const label = document.createElement('strong');
+  label.textContent = 'Sources';
+  panel.appendChild(label);
+  const list = document.createElement('ol');
+  for (const source of sources) {
+    let url;
+    try { url = new URL(source.url); } catch (_) { continue; }
+    if (!['https:', 'http:'].includes(url.protocol)) continue;
+    const row = document.createElement('li'), link = document.createElement('a');
+    link.href = url.href;
+    link.textContent = source.title || url.hostname;
+    link.rel = 'noopener noreferrer';
+    row.appendChild(link); list.appendChild(row);
+  }
+  if (!list.childElementCount) return;
+  panel.appendChild(list);
+  currentBody.closest('.msg').appendChild(panel);
+}
 
 // ── Auto-scroll toggle ────────────────────────────────────────────────────────
 const autoscrollBtn = document.getElementById('autoscroll-btn');
@@ -431,6 +508,7 @@ btn.addEventListener('click', e => {
   if (streaming) {
     window.webkit.messageHandlers.stopStream.postMessage({});
     streaming = false; busy = false;
+    updateWebButton();
     if (currentBody) {
       const raw = currentBody.textContent;
       currentBody.classList.remove('cursor');
@@ -530,6 +608,7 @@ function showStreamStats() {
 
 function endStream(isError) {
   streaming = false; busy = false;
+  updateWebButton();
   btn.textContent = '↵'; btn.classList.remove('stopping');
   if (!currentBody) return;
   const raw = currentBody.textContent;
@@ -539,7 +618,7 @@ function endStream(isError) {
     currentBody.innerHTML = renderMarkdown(raw);
     currentBody.classList.add('rendered');
     addCodeCopyButtons(currentBody);
-    messages.push({role: 'assistant', content: raw});
+    if (!isError) messages.push({role: 'assistant', content: raw});
   } else {
     messages.length = _messagesLenBeforeLastUser;
   }
@@ -549,10 +628,15 @@ function endStream(isError) {
     const retryBtn = document.createElement('button');
     retryBtn.className = 'retry-btn';
     retryBtn.textContent = '↺ retry';
+    const retryText = lastUserText, retryScreenshot = lastScreenshot, retrySearch = lastWebSearch;
+    const retryHistory = messages.slice(0, _messagesLenBeforeLastUser), retryModel = model;
     retryBtn.addEventListener('click', () => {
-      messages.length = _messagesLenBeforeLastUser;
+      if (busy) return;
+      messages = retryHistory.slice();
+      model = retryModel;
+      modelName.textContent = model.split(':')[0];
       if (msgDiv) msgDiv.remove();
-      sendText(lastUserText, lastScreenshot);
+      sendText(retryText, retryScreenshot, retrySearch);
     });
     if (msgDiv) msgDiv.appendChild(retryBtn);
   }
@@ -607,7 +691,7 @@ function onScreenshotError() {
   screenshotBtn.title = 'Screen capture failed — check System Settings > Privacy > Screen Recording';
 }
 
-function sendText(text, withScreenshot) {
+function sendText(text, withScreenshot, search = webSearch) {
   if (busy || !text) return;
   modelDropdown.classList.remove('open');
   const hasImg = !!(withScreenshot || hasScreenshot);
@@ -615,17 +699,20 @@ function sendText(text, withScreenshot) {
   currentBody = addMsg('ai');
   currentBody.classList.add('cursor');
   busy = true; streaming = true;
+  updateWebButton();
+  if (search) currentBody.closest('.msg').querySelector('.lbl').textContent += ' · searching web…';
   streamStartTime = Date.now(); tokenCount = 0;
   btn.textContent = '⏹'; btn.classList.add('stopping');
   lastUserText = text;
   lastScreenshot = hasImg;
+  lastWebSearch = search;
   _messagesLenBeforeLastUser = messages.length;
   messages.push({role: 'user', content: text});
   if (hasScreenshot) clearScreenshotUI();
   const ctx = hasImg
     ? [messages[messages.length - 1]]
     : (messages.length > CTX_WINDOW ? messages.slice(-CTX_WINDOW) : messages);
-  window.webkit.messageHandlers.sendMessage.postMessage({messages: ctx, model: model, screenshot: hasImg || null});
+  window.webkit.messageHandlers.sendMessage.postMessage({messages: ctx, model: model, screenshot: hasImg || null, webSearch: search});
 }
 
 function send() {
