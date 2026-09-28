@@ -41,6 +41,12 @@ html,body{height:100%;background:transparent;color:var(--text);
   cursor:pointer;transition:all .15s;line-height:1.4}
 #autoscroll-btn.on{border-color:var(--accent);color:var(--accent)}
 #autoscroll-btn:hover{border-color:var(--text);color:var(--text)}
+#pin-btn{background:none;border:1px solid var(--border);color:var(--text);
+  font-family:var(--font);font-size:10px;padding:4px 7px;border-radius:4px;
+  min-height:32px;cursor:pointer;-webkit-app-region:no-drag}
+#pin-btn.on{color:var(--accent);border-color:var(--accent)}
+#pin-btn:hover{background:var(--border)}
+#pin-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #model-wrap{position:relative;display:flex;align-items:center;gap:6px}
 #model-btn{background:transparent;border:none;color:var(--muted);
   font-family:var(--font);font-size:11.5px;cursor:pointer;outline:none;
@@ -130,6 +136,9 @@ html,body{height:100%;background:transparent;color:var(--text);
 #btn.stopping{border-color:var(--error);color:var(--error)}
 #screenshot-btn{padding:5px 8px;line-height:0;font-size:13px}
 #screenshot-btn.captured{border-color:var(--accent);color:var(--accent)}
+#capture-permission{display:none;padding:8px 14px;color:var(--text);font-size:11px}
+#capture-permission button{margin-top:6px;min-height:32px;color:var(--text)}
+#capture-permission button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #screenshot-indicator{display:none;font-size:10px;color:var(--accent);padding:3px 14px 0;
   letter-spacing:.03em;cursor:pointer}
 #screenshot-indicator:hover{color:var(--error)}
@@ -160,6 +169,7 @@ html,body{height:100%;background:transparent;color:var(--text);
       <span id="backend-badge">ollama</span>
     </div>
     <div style="display:flex;align-items:center;gap:4px;-webkit-app-region:no-drag">
+      <button id="pin-btn" class="on" aria-pressed="true" title="Keep Ghostbar above ordinary app windows">Pin: on</button>
       <button id="autoscroll-btn" title="Auto-scroll">↓</button>
       <button id="settings-btn" title="Settings"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
       <button id="close-btn" title="Close">×</button>
@@ -167,6 +177,11 @@ html,body{height:100%;background:transparent;color:var(--text);
   </div>
   <div id="msgs"></div>
   <div id="hint"></div>
+  <div id="capture-permission" role="alert">
+    Screen Recording access is missing or belongs to an older Ghostbar build.
+    Allow Ghostbar in Screen &amp; System Audio Recording, then quit and reopen it.
+    <br><button id="capture-settings-btn" class="action-btn">Open Screen Recording Settings</button>
+  </div>
   <div id="screenshot-indicator" title="Screenshot attached — click to remove">📎 screenshot attached</div>
   <div id="bottom">
     <textarea id="inp" placeholder="Message… (Enter to send)" rows="1"></textarea>
@@ -192,6 +207,19 @@ let _messagesLenBeforeLastUser = 0;
 let streamStartTime = 0, tokenCount = 0;
 
 function setSavedModel(m) { window.savedModel = m; }
+
+let alwaysOnTop = true;
+function setAlwaysOnTopState(enabled) {
+  alwaysOnTop = enabled;
+  const pin = document.getElementById('pin-btn');
+  pin.classList.toggle('on', enabled);
+  pin.setAttribute('aria-pressed', String(enabled));
+  pin.textContent = enabled ? 'Pin: on' : 'Pin: off';
+}
+document.getElementById('pin-btn').addEventListener('click', () => {
+  setAlwaysOnTopState(!alwaysOnTop);
+  window.webkit.messageHandlers.setAlwaysOnTop.postMessage(alwaysOnTop);
+});
 
 window.webkit.messageHandlers.loadModels.postMessage({});
 window.webkit.messageHandlers.checkWhisper.postMessage({});
@@ -647,6 +675,9 @@ function endStream(isError) {
 const screenshotBtn = document.getElementById('screenshot-btn');
 const screenshotIndicator = document.getElementById('screenshot-indicator');
 const SCREENSHOT_ICON = screenshotBtn.innerHTML;
+document.getElementById('capture-settings-btn').addEventListener('click', () => {
+  window.webkit.messageHandlers.openCaptureSettings.postMessage({});
+});
 
 screenshotBtn.addEventListener('click', e => {
   e.preventDefault();
@@ -675,6 +706,7 @@ function clearScreenshotUI() {
 }
 
 function onScreenshotCaptured() {
+  document.getElementById('capture-permission').style.display = 'none';
   hasScreenshot = true;
   lastScreenshot = true;
   screenshotBtn.innerHTML = SCREENSHOT_ICON;
@@ -685,10 +717,12 @@ function onScreenshotCaptured() {
   document.getElementById('inp').focus();
 }
 
-function onScreenshotError() {
+function onScreenshotError(permissionRequired = false) {
   screenshotBtn.innerHTML = SCREENSHOT_ICON;
   screenshotBtn.disabled = false;
   screenshotBtn.title = 'Screen capture failed — check System Settings > Privacy > Screen Recording';
+  document.getElementById('capture-permission').style.display = permissionRequired ? 'block' : 'none';
+  if (!permissionRequired) addMsg('err').textContent = 'Screen capture failed. Try again on a visible desktop window.';
 }
 
 function sendText(text, withScreenshot, search = webSearch) {

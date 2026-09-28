@@ -1,6 +1,9 @@
 import AppKit
 
-class MovableWindow: NSWindow {
+class MovableWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
     private var dragging = false
     private let headerHeight: CGFloat = 38
 

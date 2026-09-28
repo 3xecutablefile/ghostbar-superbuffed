@@ -14,6 +14,12 @@ The original Swift/AppKit app and its Git history are retained.
   and finishes on terminal Responses events.
 - Cancellation and retry handling that keeps the original search mode.
 - A runnable regression check using the actual WKWebView.
+- A **Pin: on/off** control in the chat header. On keeps Ghostbar above ordinary
+  app windows using the macOS floating level; off restores normal window stacking.
+  The choice is saved across launches, and the default is on.
+- Opening chat from the hotkey or menu brings up a non-activating panel, leaving
+  keyboard focus in your current app. Click Ghostbar to move keyboard input into
+  the panel when you want to type. Opening Settings intentionally activates it.
 
 Web search requires a model and endpoint supporting the Responses API's
 `web_search` tool. An OpenAI-compatible Chat Completions endpoint alone is not
@@ -22,22 +28,65 @@ enough. Requests use your configured API key, and provider usage charges apply.
 ## Build and Run
 
 Requirements: macOS 13 or later and Xcode Command Line Tools with Swift 5.9+.
-Builds use your Mac's native architecture.
+The packaging script builds both Apple Silicon and Intel slices.
 
 ```bash
 git clone https://github.com/3xecutablefile/ghostbar-web-search.git
 cd ghostbar-web-search
 bash build.sh
-open Ghostbar.app
+open dist/Ghostbar-v1.1.0-universal-adhoc.dmg
 ```
 
-The script produces `Ghostbar.app` and a DMG. To install, quit any running
-Ghostbar instance and copy the app into Applications. The build is ad-hoc signed,
-not notarized; macOS may require **Privacy & Security → Open Anyway** on first launch.
+The script produces a universal DMG in `dist/`, along with `SHA256SUMS`, signing
+metadata, and release notes. It verifies the signed app inside the mounted DMG.
+To install, quit Ghostbar and drag the app from the DMG into Applications.
+Local builds default to ad-hoc signing; macOS may require **Privacy & Security →
+Open Anyway** on first launch. Existing release images are never overwritten.
 
 The menu-bar hexagon opens chat and Settings. This fork retains Ghostbar's
 `com.local.ghostbar` bundle ID and therefore shares existing Ghostbar preferences.
 The upstream Homebrew cask and upstream releases do not contain this fork's changes.
+
+## Automated Releases
+
+**Actions → Build and release DMG → Run workflow**, then enter a new numeric
+version such as `1.1.0`. Alternatively, push a tag such as `v1.1.0`.
+
+```bash
+gh workflow run release.yml -f version=1.1.0
+```
+
+The workflow runs the regression check, builds both architectures on `macos-15`,
+signs the app and DMG, verifies the packaged app, and publishes a GitHub release
+with the DMG, checksum, and `build-info.json`. Downloads are also retained as
+Actions artifacts for 14 days. The repository's visibility controls access to
+its releases.
+
+### Apple Signing and Notarization
+
+With no Apple secrets configured, releases are named **`adhoc`**. Their signatures
+verify integrity; they are not Developer ID signatures or Apple notarization.
+
+For Developer ID signing and notarization, add all five repository Actions secrets:
+
+| Secret | Value |
+|---|---|
+| `APPLE_CERTIFICATE_P12_BASE64` | Base64 of a password-protected Developer ID Application `.p12`, including its private key |
+| `APPLE_CERTIFICATE_PASSWORD` | The `.p12` password |
+| `APPLE_ID` | Apple account used for notarization |
+| `APPLE_TEAM_ID` | Apple Developer team ID |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for that Apple account |
+
+The workflow imports the certificate into a temporary keychain, enables hardened
+runtime and secure timestamps, submits the signed DMG with `notarytool`, requires
+an **Accepted** result, staples the ticket, and checks Gatekeeper before release.
+Temporary certificate/keychain files are removed afterward. A partial setup fails
+instead of silently falling back. Notarized artifacts are named **`notarized`**;
+configure the secrets and release a new version to use that path.
+
+Never place certificates, passwords, provider keys, or local configuration in Git.
+Apple signing requires an Apple Developer membership and a valid Developer ID
+Application certificate; the workflow cannot create those credentials.
 
 ## Configure Your Provider
 
@@ -106,6 +155,15 @@ Transcription fills the input box; press Enter to send it.
 Shortcut bindings are editable in Settings. Screenshots require a vision-capable
 model. Screen-capture exclusion is inherited from upstream and depends on macOS
 and the capture application; universal invisibility is not verified here.
+
+### Wallpaper-Only Screenshots After a Rebuild
+
+An ad-hoc rebuild changes the app's signing identity. macOS may still list an
+enabled permission for the old build. In **Privacy & Security → Screen & System
+Audio Recording**, remove the old Ghostbar entry with **−**, add the current
+`/Applications/Ghostbar.app` with **+**, enable it, then quit and reopen Ghostbar.
+The app checks permission before capture and shows a Settings shortcut when it
+is missing, rather than accepting a wallpaper-only image as a successful capture.
 
 ## Data and Credentials
 

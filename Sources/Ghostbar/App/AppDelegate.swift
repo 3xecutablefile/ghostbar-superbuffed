@@ -1,6 +1,6 @@
 import AppKit
 
-class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem?
     var chatWindow: ChatWindow?
     var globalHotKey: GlobalHotKey?
@@ -24,7 +24,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if chatWindow?.window.isVisible == true {
             chatWindow?.window.orderOut(nil)
         } else {
-            chatWindow?.showAndFocus()
+            chatWindow?.showWithoutActivating()
         }
     }
 
@@ -49,7 +49,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func buildMenu() {
         let menu = NSMenu()
-        menu.delegate = self
         menu.autoenablesItems = false
         let openItem = NSMenuItem(title: "Open chat", action: #selector(toggleChat), keyEquivalent: "")
         openItem.target = self
@@ -68,13 +67,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem?.menu = menu
     }
 
-    func menuWillOpen(_ menu: NSMenu) {
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
     @objc func toggleChat() {
         if chatWindow == nil { chatWindow = ChatWindow() }
-        chatWindow?.showAndFocus()
+        chatWindow?.showWithoutActivating()
     }
 
     @objc func configureBackend() {
@@ -85,6 +80,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showSettingsPanel() {
+        NSApp.activate(ignoringOtherApps: true) // Settings is an explicit editing action.
         let cfg = BackendConfig.current
 
         let screenW = NSScreen.main?.frame.width ?? 1440

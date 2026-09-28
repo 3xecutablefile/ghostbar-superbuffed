@@ -16,9 +16,13 @@ final class Page: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var ready: CheckedContinuation<Void, Error>?
     var sent: [[String: Any]] = []
     var opened: [String] = []
+    var captureSettingsOpened = false
+    var pinChanges: [Bool] = []
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "sendMessage", let body = message.body as? [String: Any] { sent.append(body) }
         if message.name == "openSource", let url = message.body as? String { opened.append(url) }
+        if message.name == "openCaptureSettings" { captureSettingsOpened = true }
+        if message.name == "setAlwaysOnTop", let enabled = message.body as? Bool { pinChanges.append(enabled) }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         ready?.resume(); ready = nil
@@ -75,7 +79,7 @@ struct WebSearchCheck {
         _ = NSApplication.shared
         let page = Page(), config = WKWebViewConfiguration()
         for name in ["sendMessage", "loadModels", "checkWhisper", "initModel", "openSource", "stopStream",
-                     "closeWindow", "openSettings", "startRecording", "stopRecording", "captureScreen", "clearScreenshot"] {
+                     "closeWindow", "openSettings", "startRecording", "stopRecording", "captureScreen", "clearScreenshot", "openCaptureSettings", "setAlwaysOnTop"] {
             config.userContentController.add(page, name: name)
         }
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
@@ -87,6 +91,13 @@ struct WebSearchCheck {
         let result = try await view.evaluateJavaScript(#"""
         (() => {
           function check(ok, message) { if (!ok) throw new Error(message); }
+          setAlwaysOnTopState(false);
+          const pin = document.getElementById('pin-btn');
+          check(pin.textContent === 'Pin: off' && pin.getAttribute('aria-pressed') === 'false', 'Saved pin state');
+          pin.click();
+          check(pin.textContent === 'Pin: on' && pin.getAttribute('aria-pressed') === 'true', 'Pin enabled state');
+          pin.click();
+          check(pin.textContent === 'Pin: off', 'Pin disabled state');
           check(webBtn.disabled, 'Search must start unavailable');
           setWebSearchAvailable(true);
           receiveModels(['gpt-6-astra'], 'openai');
@@ -120,6 +131,14 @@ struct WebSearchCheck {
           check(!busy && !webBtn.disabled, 'Stop did not reset controls');
           setWebSearchAvailable(false);
           check(webBtn.disabled && !webSearch, 'Unsupported backend');
+          screenshotBtn.disabled = true;
+          onScreenshotError(true);
+          check(!hasScreenshot && !screenshotBtn.disabled, 'Denied capture falsely attached');
+          check(document.getElementById('capture-permission').style.display === 'block', 'Missing permission guidance');
+          document.getElementById('capture-settings-btn').click();
+          onScreenshotCaptured();
+          check(document.getElementById('capture-permission').style.display === 'none', 'Successful capture retained permission error');
+          clearScreenshotUI();
           return 'PASS';
         })()
         """#)
@@ -128,6 +147,8 @@ struct WebSearchCheck {
         try await Task.sleep(nanoseconds: 150_000_000)
         require(page.sent.compactMap { $0["webSearch"] as? Bool } == [true, true, false, true], "Native webSearch bridge")
         require(page.opened == ["https://example.com/source"], "Source link bridge")
+        require(page.captureSettingsOpened, "Screen Recording Settings bridge")
+        require(page.pinChanges == [true, false], "Pin state bridge")
         _ = try await view.evaluateJavaScript("setWebSearchAvailable(true);sendText('Native stream test', false, true)")
         let session = URLSession(configuration: .ephemeral)
         let task = session.dataTask(with: URL(string: "https://example.com")!)

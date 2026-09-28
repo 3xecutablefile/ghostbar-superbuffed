@@ -1,112 +1,154 @@
 #!/bin/bash
-set -e
+# Bash 3.2+; build.sh; universal macOS DMG packaging, with optional Apple notarization.
+set -euo pipefail
 
-DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$DIR"
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+export VERSION="${VERSION:-1.1.0}"
+export SIGNING_MODE="${SIGNING_MODE:-adhoc}"
+export MACOSX_DEPLOYMENT_TARGET=13.0
 
-VERSION="1.0.2"
-APP="Ghostbar.app"
-DMG="Ghostbar-v${VERSION}.dmg"
+if [[ ! "$VERSION" =~ ^[0-9]{1,4}\.[0-9]{1,2}\.[0-9]{1,2}$ ]]; then
+  printf 'VERSION must be a numeric major.minor.patch version.\n' >&2
+  exit 1
+fi
+case "$SIGNING_MODE" in
+  adhoc) SIGNING_IDENTITY="-" ;;
+  notarized)
+    : "${SIGNING_IDENTITY:?Developer ID Application identity is required}"
+    : "${APPLE_ID:?Apple notarization account is required}"
+    : "${APPLE_TEAM_ID:?Apple team ID is required}"
+    : "${APPLE_APP_SPECIFIC_PASSWORD:?App-specific password is required}"
+    [[ "$SIGNING_IDENTITY" != "-" ]] || { printf 'Notarization requires Developer ID signing.\n' >&2; exit 1; }
+    ;;
+  *) printf 'SIGNING_MODE must be adhoc or notarized.\n' >&2; exit 1 ;;
+esac
 
-echo "→ Building Ghostbar..."
-swift build -c release 2>&1
+mkdir -p "$ROOT/.build" "$ROOT/dist"
+WORK="$(mktemp -d "$ROOT/.build/package.XXXXXX")"
+MOUNTED=""
+cleanup() {
+  if [[ -n "$MOUNTED" ]]; then hdiutil detach "$MOUNTED" -quiet || true; fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
 
-BINARY=".build/release/Ghostbar"
+APP="$WORK/stage/Ghostbar.app"
+DMG="$WORK/Ghostbar-v${VERSION}-universal-${SIGNING_MODE}.dmg"
+FINAL_DMG="$ROOT/dist/$(basename "$DMG")"
+[[ ! -e "$FINAL_DMG" ]] || { printf 'Refusing to overwrite existing release: %s\n' "$FINAL_DMG" >&2; exit 1; }
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-echo "→ Creating .app bundle..."
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
-mkdir -p "$APP/Contents/Resources"
+binaries=()
+for arch in arm64 x86_64; do
+  args=(-c release --product Ghostbar --triple "${arch}-apple-macosx13.0" --scratch-path "$ROOT/.build/$arch")
+  xcrun swift build "${args[@]}"
+  bin_dir="$(xcrun swift build "${args[@]}" --show-bin-path)"
+  binaries+=("$bin_dir/Ghostbar")
+done
+xcrun lipo -create "${binaries[@]}" -output "$APP/Contents/MacOS/Ghostbar"
+chmod 755 "$APP/Contents/MacOS/Ghostbar"
+xcrun lipo "$APP/Contents/MacOS/Ghostbar" -verify_arch arm64 x86_64
+xcrun vtool -show-build "$APP/Contents/MacOS/Ghostbar"
 
-cp "$BINARY" "$APP/Contents/MacOS/Ghostbar"
-[ -f "$DIR/Ghostbar.icns" ] && cp "$DIR/Ghostbar.icns" "$APP/Contents/Resources/Ghostbar.icns"
+# Generate the icon from the tracked image; never copy an installed app or its settings.
+mkdir -p "$WORK/Ghostbar.iconset"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" favicon.png --out "$WORK/Ghostbar.iconset/icon_${size}x${size}.png" >/dev/null
+  sips -z "$((size * 2))" "$((size * 2))" favicon.png --out "$WORK/Ghostbar.iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$WORK/Ghostbar.iconset" -o "$APP/Contents/Resources/Ghostbar.icns"
+python3 - "$APP/Contents/Info.plist" "$WORK/entitlements.plist" <<'PY'
+import os, plistlib, sys
+with open(sys.argv[1], 'wb') as target:
+    plistlib.dump({
+        'CFBundleExecutable': 'Ghostbar',
+        'CFBundleIdentifier': 'com.local.ghostbar',
+        'CFBundleName': 'Ghostbar',
+        'CFBundlePackageType': 'APPL',
+        'CFBundleVersion': os.environ['VERSION'],
+        'CFBundleShortVersionString': os.environ['VERSION'],
+        'CFBundleIconFile': 'Ghostbar',
+        'LSMinimumSystemVersion': '13.0',
+        'LSUIElement': True,
+        'NSHighResolutionCapable': True,
+        'NSMicrophoneUsageDescription': 'Ghostbar uses the microphone for local Whisper transcription.',
+        'NSScreenCaptureUsageDescription': 'Ghostbar captures screenshots you attach to messages.',
+        'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True},
+    }, target)
+with open(sys.argv[2], 'wb') as target:
+    plistlib.dump({'com.apple.security.device.audio-input': True}, target)
+PY
+plutil -lint "$APP/Contents/Info.plist"
 
-cat > "$APP/Contents/Info.plist" << 'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleExecutable</key><string>Ghostbar</string>
-  <key>CFBundleIdentifier</key><string>com.local.ghostbar</string>
-  <key>CFBundleName</key><string>Ghostbar</string>
-  <key>CFBundleVersion</key><string>1.0.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
-  <key>CFBundleIconFile</key><string>Ghostbar</string>
-  <key>LSUIElement</key><true/>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Ghostbar needs the microphone to transcribe audio with Whisper.</string>
-  <key>NSScreenCaptureUsageDescription</key><string>Ghostbar needs screen access to capture context for AI responses.</string>
-  <key>NSAppTransportSecurity</key>
-  <dict>
-    <key>NSAllowsArbitraryLoads</key><true/>
-  </dict>
-</dict>
-</plist>
-PLIST
+sign_args=(--force --sign "$SIGNING_IDENTITY")
+if [[ "$SIGNING_MODE" == notarized ]]; then
+  sign_args+=(--timestamp)
+  if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then sign_args+=(--keychain "$SIGNING_KEYCHAIN"); fi
+else
+  sign_args+=(--timestamp=none)
+fi
+codesign "${sign_args[@]}" --options runtime --entitlements "$WORK/entitlements.plist" "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
+ln -s /Applications "$WORK/stage/Applications"
+hdiutil create -volname Ghostbar -srcfolder "$WORK/stage" -format UDZO -o "$DMG"
+codesign "${sign_args[@]}" --identifier com.local.ghostbar.dmg "$DMG"
+codesign --verify --strict --verbose=2 "$DMG"
 
-echo "→ Signing..."
-cat > /tmp/entitlements.plist << 'ENT'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>com.apple.security.app-sandbox</key><false/>
-</dict>
-</plist>
-ENT
+if [[ "$SIGNING_MODE" == notarized ]]; then
+  xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+    --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --output-format json > "$WORK/notarization.json"
+  python3 - "$WORK/notarization.json" <<'PY'
+import json, sys
+result = json.load(open(sys.argv[1]))
+if result.get('status') != 'Accepted':
+    raise SystemExit('Notarization was not accepted: ' + str(result.get('status')))
+print('Apple notarization accepted.')
+PY
+  xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+fi
 
-codesign --force --deep --sign - \
-  --identifier "com.local.ghostbar" \
-  --entitlements /tmp/entitlements.plist \
-  "$APP"
+# Verify the artifact users actually mount, including both executable slices.
+hdiutil verify "$DMG"
+mkdir -p "$WORK/mount"
+hdiutil attach "$DMG" -readonly -nobrowse -mountpoint "$WORK/mount" -quiet
+MOUNTED="$WORK/mount"
+codesign --verify --deep --strict --verbose=2 "$MOUNTED/Ghostbar.app"
+xcrun lipo "$MOUNTED/Ghostbar.app/Contents/MacOS/Ghostbar" -verify_arch arm64 x86_64
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$MOUNTED/Ghostbar.app/Contents/Info.plist")" == "$VERSION" ]]
+hdiutil detach "$MOUNTED" -quiet
+MOUNTED=""
 
-echo "→ Creating DMG..."
-STAGING="$(mktemp -d)/Ghostbar"
-mkdir -p "$STAGING"
-cp -r "$APP" "$STAGING/"
-ln -s /Applications "$STAGING/Applications"
-
-# Create writable DMG, mount, set volume icon, unmount, convert
-TMP_DMG="$DIR/tmp_ghostbar.dmg"
-rm -f "$TMP_DMG" "$DMG"
-hdiutil create -volname "Ghostbar" -srcfolder "$STAGING" -ov -format UDRW "$TMP_DMG" > /dev/null
-
-MOUNT_DIR="$(mktemp -d)"
-hdiutil attach "$TMP_DMG" -mountpoint "$MOUNT_DIR" -nobrowse -quiet
-
-[ -f "$DIR/Ghostbar.icns" ] && cp "$DIR/Ghostbar.icns" "$MOUNT_DIR/.VolumeIcon.icns"
-
-# Set custom icon flag on the volume
-python3 - "$MOUNT_DIR" << 'PYEOF'
-import subprocess, sys
-path = sys.argv[1]
-try:
-    r = subprocess.run(['xattr', '-px', 'com.apple.FinderInfo', path], capture_output=True, text=True)
-    d = bytearray.fromhex(r.stdout.replace(' ','').replace('\n','')) if r.returncode == 0 else bytearray(32)
-    if len(d) < 32: d += bytearray(32 - len(d))
-    d[8] |= 0x04  # kHasCustomIcon
-    subprocess.run(['xattr', '-wx', 'com.apple.FinderInfo', d.hex(), path], check=True)
-except Exception as e:
-    print(f"  icon flag warning: {e}")
-PYEOF
-
-hdiutil detach "$MOUNT_DIR" -quiet
-hdiutil convert "$TMP_DMG" -format UDZO -o "$DMG" > /dev/null
-rm -f "$TMP_DMG"
-rm -rf "$STAGING"
-
-echo ""
-echo "✓ Done:"
-echo "  App:  $DIR/$APP"
-echo "  DMG:  $DIR/$DMG"
-echo ""
-echo "→ To run: "   
-echo "    open $DIR/$APP"
-echo "→ To install: "
-echo "    open $DIR/$DMG  (drag Ghostbar to Applications)"
-echo ""
-echo "→ To release on GitHub:"
-echo "  git tag v${VERSION} && git push origin main --tags"
-echo "  # Then upload $DMG to the GitHub release"
+python3 - "$DMG" <<'PY'
+import hashlib, json, os, pathlib, subprocess, sys
+image = pathlib.Path(sys.argv[1])
+checksum = hashlib.sha256(image.read_bytes()).hexdigest()
+(image.parent / 'SHA256SUMS').write_text(f'{checksum}  {image.name}\n')
+notarized = os.environ['SIGNING_MODE'] == 'notarized'
+metadata = {
+    'version': os.environ['VERSION'], 'architectures': ['arm64', 'x86_64'],
+    'minimum_macos': '13.0', 'signed': True, 'signing': os.environ['SIGNING_MODE'],
+    'notarized': notarized, 'sha256': checksum,
+    'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+}
+(image.parent / 'build-info.json').write_text(json.dumps(metadata, indent=2) + '\n')
+signing = ('Developer ID signed, accepted by Apple notarization, and stapled.' if notarized else
+           'Ad-hoc signed for integrity. Not notarized; macOS may require Privacy & Security → Open Anyway.')
+(image.parent / 'release-notes.md').write_text(
+    f'<!-- ghostbar-release:{metadata["source_commit"]} -->\n'
+    f'# Ghostbar {os.environ["VERSION"]}\n\n'
+    'Universal DMG for Apple Silicon and Intel, targeting macOS 13+.\n\n'
+    '- Optional web search with clickable citations.\n'
+    '- Saved Pin toggle and a non-activating overlay that preserves the current app on opening.\n'
+    '- Clear Screen Recording permission guidance.\n\n'
+    f'## Signing\n{signing}\n\n'
+    'Quit Ghostbar, mount the DMG, and drag Ghostbar into Applications. '
+    'After an ad-hoc update, screen/microphone permissions may need renewed approval.\n\n'
+    'No API keys, personal provider settings, or Whisper models are bundled.\n'
+)
+PY
+mv "$WORK/SHA256SUMS" "$WORK/build-info.json" "$WORK/release-notes.md" "$ROOT/dist/"
+mv "$DMG" "$FINAL_DMG"
+printf 'Built %s\nSigning: %s\n' "$FINAL_DMG" "$SIGNING_MODE"

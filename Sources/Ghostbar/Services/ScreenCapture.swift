@@ -1,11 +1,9 @@
 import AppKit
 
 func captureScreenBase64(maxWidth: Int = 1440) -> String? {
+    // macOS can return wallpaper without permission, rather than a nil image.
+    guard CGPreflightScreenCaptureAccess(), maxWidth > 0 else { return nil }
     let cg = CGWindowListCreateImage(.infinite, .optionOnScreenOnly, kCGNullWindowID, .bestResolution)
-    if cg == nil {
-        CGRequestScreenCaptureAccess()
-        return nil
-    }
     guard let cg = cg else { return nil }
     let w = cg.width, h = cg.height
     let scale = w > maxWidth ? Double(maxWidth) / Double(w) : 1.0

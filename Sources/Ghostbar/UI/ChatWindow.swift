@@ -17,7 +17,7 @@ class ChatWindow: NSObject, NSWindowDelegate {
 
         window = MovableWindow(
             contentRect: initialFrame,
-            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -27,7 +27,9 @@ class ChatWindow: NSObject, NSWindowDelegate {
         window.standardWindowButton(.closeButton)?.isHidden    = true
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden     = true
-        window.level = .floating
+        window.level = (UserDefaults.standard.object(forKey: "alwaysOnTop") as? Bool ?? true) ? .floating : .normal
+        window.hidesOnDeactivate = false
+        window.becomesKeyOnlyIfNeeded = false // An explicit click can focus the web input.
         if shouldCenter { window.center() }
         window.isReleasedWhenClosed = false
         window.sharingType = .none
@@ -49,10 +51,16 @@ class ChatWindow: NSObject, NSWindowDelegate {
         window.delegate = self
     }
 
-    func showAndFocus() {
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+    func showWithoutActivating() {
+        window.orderFrontRegardless()
         window.sharingType = .none
+    }
+
+    func setAlwaysOnTop(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: "alwaysOnTop")
+        window.level = enabled ? .floating : .normal
+        if enabled && window.isVisible { window.orderFrontRegardless() }
+        webView.sendAlwaysOnTop()
     }
 
     func windowDidResize(_ notification: Notification) { saveFrame() }

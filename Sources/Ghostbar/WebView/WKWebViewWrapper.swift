@@ -16,7 +16,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         view = WKWebView(frame: frame, configuration: config)
         view.setValue(false, forKey: "drawsBackground")
         super.init()
-        for name in ["sendMessage","loadModels","startRecording","stopRecording","stopStream","checkWhisper","closeWindow","captureScreen","clearScreenshot","initModel","openSettings","openSource"] {
+        for name in ["sendMessage","loadModels","startRecording","stopRecording","stopStream","checkWhisper","closeWindow","captureScreen","clearScreenshot","initModel","openSettings","openSource","openCaptureSettings","setAlwaysOnTop"] {
             cc.add(self, name: name)
         }
         loadHTML()
@@ -39,6 +39,11 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
                   ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return }
             NSWorkspace.shared.open(url)
         case "captureScreen":
+            guard CGPreflightScreenCaptureAccess() else {
+                CGRequestScreenCaptureAccess()
+                view.evaluateJavaScript("onScreenshotError(true)", completionHandler: nil)
+                return
+            }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self = self else { return }
                 if let b64 = captureScreenBase64() {
@@ -48,10 +53,15 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
                     DispatchQueue.main.async { self.view.evaluateJavaScript("onScreenshotError()", completionHandler: nil) }
                 }
             }
+        case "openCaptureSettings":
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(url)
+            }
         case "clearScreenshot":
             storedScreenshot = nil
         case "initModel":
             sendSavedModel()
+            sendAlwaysOnTop()
             sendShortcut()
             sendCaptureShortcut()
             sendScreenshotPrompt()
@@ -66,6 +76,9 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
             DispatchQueue.main.async {
                 (NSApp.delegate as? AppDelegate)?.configureBackend()
             }
+        case "setAlwaysOnTop":
+            guard let enabled = message.body as? Bool else { return }
+            (NSApp.delegate as? AppDelegate)?.chatWindow?.setAlwaysOnTop(enabled)
         case "stopStream":
             currentStreamID = nil
             currentStreamSession?.invalidateAndCancel()
@@ -126,6 +139,11 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         if let saved = UserDefaults.standard.string(forKey: "selectedModel") {
             view.evaluateJavaScript("setSavedModel('\(saved)')", completionHandler: nil)
         }
+    }
+
+    func sendAlwaysOnTop() {
+        let enabled = UserDefaults.standard.object(forKey: "alwaysOnTop") as? Bool ?? true
+        view.evaluateJavaScript("setAlwaysOnTopState(\(enabled))", completionHandler: nil)
     }
 
     func sendShortcut() {
