@@ -58,9 +58,9 @@ gh workflow run release.yml -f version=1.1.0
 
 The workflow runs the regression check, builds both architectures on `macos-15`,
 signs the app and DMG, verifies the packaged app, and publishes a GitHub release
-with the DMG, checksum, and `build-info.json`. Downloads are also retained as
-Actions artifacts for 14 days. The repository's visibility controls access to
-its releases.
+with the DMG, checksum, and `build-info.json` attached directly to the release.
+This avoids consuming Actions artifact storage. The repository's visibility
+controls access to its releases.
 
 ### Apple Signing and Notarization
 
