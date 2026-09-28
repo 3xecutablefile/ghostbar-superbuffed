@@ -49,11 +49,17 @@ The upstream Homebrew cask and upstream releases do not contain this fork's chan
 
 ## Automated Releases
 
-**Actions → Build and release DMG → Run workflow**, then enter a new numeric
-version such as `1.1.0`. Alternatively, push a tag such as `v1.1.0`.
+**Every push to any branch automatically builds and publishes a DMG release.**
+No manual tags or version input are needed. GitHub creates the release tag for
+the built commit. Default-branch builds are normal releases; other branches
+produce prereleases. Branch deletions do not build.
+
+Versions increment from the workflow run number (for example `1.1.3`, `1.1.4`),
+with rollover to keep Apple's bundle version fields valid. You can also start a
+new build through **Actions → Build and release DMG → Run workflow**:
 
 ```bash
-gh workflow run release.yml -f version=1.1.0
+gh workflow run release.yml
 ```
 
 The workflow runs the regression check, builds both architectures on `macos-15`,
@@ -82,7 +88,7 @@ runtime and secure timestamps, submits the signed DMG with `notarytool`, require
 an **Accepted** result, staples the ticket, and checks Gatekeeper before release.
 Temporary certificate/keychain files are removed afterward. A partial setup fails
 instead of silently falling back. Notarized artifacts are named **`notarized`**;
-configure the secrets and release a new version to use that path.
+configure the secrets and push again to use that path.
 
 Never place certificates, passwords, provider keys, or local configuration in Git.
 Apple signing requires an Apple Developer membership and a valid Developer ID
