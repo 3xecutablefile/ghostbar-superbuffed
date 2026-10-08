@@ -87,13 +87,7 @@ jobs:
           fi
 
       - name: Compile and run regression checks
-        run: |
-          mkdir -p .build
-          swiftc Sources/Ghostbar/Streaming/StreamParsers.swift \
-            Sources/Ghostbar/Streaming/StreamDelegate.swift \
-            Sources/Ghostbar/Resources/ChatHTML.swift \
-            Checks/WebSearchCheck.swift -o .build/web-search-check
-          .build/web-search-check
+        run: bash Checks/run.sh
 
       - name: Import Developer ID certificate
         if: env.SIGNING_MODE == 'notarized'

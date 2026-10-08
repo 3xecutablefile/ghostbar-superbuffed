@@ -1,0 +1,17 @@
+#!/bin/bash
+# Bash / macOS; run from the repository root. No provider credentials or network needed.
+set -euo pipefail
+mkdir -p .build/checks
+target="$(uname -m)-apple-macosx13.0"
+swiftc -target "$target" Sources/Ghostbar/Streaming/StreamParsers.swift \
+  Sources/Ghostbar/Streaming/StreamDelegate.swift Sources/Ghostbar/Resources/RichContent.swift \
+  Sources/Ghostbar/Resources/ChatHTML.swift Sources/Ghostbar/UI/PrivateDropdown.swift \
+  Checks/WebSearchCheck.swift -o .build/checks/web-content
+.build/checks/web-content
+swiftc -target "$target" Sources/Ghostbar/WebView/ChatAttachment.swift Checks/AttachmentCheck.swift -o .build/checks/attachments
+.build/checks/attachments
+# Each subdirectory contains library code; the app's main.swift is at the root.
+swiftc -target "$target" Sources/Ghostbar/*/*.swift Checks/AttachmentBridgeCheck.swift -o .build/checks/attachment-bridge
+.build/checks/attachment-bridge
+swiftc -target "$target" Sources/Ghostbar/*/*.swift Checks/WindowUICheck.swift -o .build/checks/window-ui
+.build/checks/window-ui

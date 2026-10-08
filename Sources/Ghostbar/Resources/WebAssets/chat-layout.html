@@ -1,0 +1,73 @@
+<div id="app" class="is-empty">
+  <header id="header">
+    <div id="header-left">
+      <div class="brand-lockup">
+        <span class="brand-name">Ghostbar</span>
+      </div>
+      <span id="backend-badge" hidden>Connecting</span>
+    </div>
+    <div id="header-actions">
+      <button id="clear-chat-btn" title="New chat · ⌘N" aria-label="New chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M16 4l4 4M11 13l-1 4 4-1 7-7a2.8 2.8 0 0 0-4-4z"/></svg></button>
+      <button id="pin-btn" class="on" aria-label="Keep on top" aria-pressed="true" title="Keep on top: on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15 3 6 6-3 1-4 4v4l-4-4-6 6m6-6-4-4h4l4-4z"/></svg></button>
+      <button id="view-options-btn" aria-label="More options" title="More options" aria-expanded="false" aria-controls="view-menu"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button>
+      <button id="close-btn" aria-label="Hide Ghostbar" title="Hide · ⌘W"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+    </div>
+  </header>
+  <div id="find-bar" hidden>
+    <input id="find-input" type="search" placeholder="Find in this chat…" aria-label="Find in this chat" autocomplete="off">
+    <span id="find-count" role="status"></span>
+    <button id="find-prev" aria-label="Previous match" title="Previous match">↑</button>
+    <button id="find-next" aria-label="Next match" title="Next match">↓</button>
+    <button id="find-close" aria-label="Close search" title="Close search">×</button>
+  </div>
+  <main id="msgs" aria-label="Conversation" tabindex="0"></main>
+  <div class="jump-row"><button id="jump-latest" hidden>↓ Jump to latest</button></div>
+  <section id="composer" aria-label="Message composer">
+    <div id="edit-banner" hidden><span>Editing an earlier message</span><button id="cancel-edit">Cancel edit</button></div>
+    <div id="attachments" aria-label="Attached files"></div>
+    <div id="attachment-status" role="status" aria-live="polite"></div>
+    <div id="attachment-error" role="alert"></div>
+    <div id="capture-permission" role="alert">
+      Screen capture needs permission. Allow Ghostbar in Screen &amp; System Audio Recording, then reopen it.
+      <br><button id="capture-settings-btn" class="action-btn">Open Screen Recording Settings</button>
+    </div>
+    <div id="bottom"><textarea id="inp" aria-label="Message" placeholder="Message…" rows="1" spellcheck="true"></textarea></div>
+    <div id="composer-tools">
+      <div class="composer-tools-left">
+        <button id="attach-btn" class="action-btn" aria-label="Attach files" title="Attach files · ⌘O"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button id="screenshot-btn" class="action-btn" aria-label="Capture screen" title="Capture screen and attach for review"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4"/><rect x="8" y="8" width="8" height="8" rx="2"/></svg></button>
+        <button id="quick-capture-btn" class="action-btn" title="Capture the screen and send it immediately using your screenshot prompt" disabled>Quickcapture</button>
+        <div id="model-wrap">
+          <button id="model-btn" aria-haspopup="dialog" aria-controls="model-dropdown" aria-expanded="false"><span id="model-name">Loading models…</span><span aria-hidden="true">⌄</span></button>
+        </div>
+        <button id="web-btn" class="action-btn" aria-label="Search the web" aria-pressed="false" title="Search the web: off" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="3.5" ry="8"/><path d="M4 12h16"/></svg></button>
+        <button id="mic-btn" class="action-btn" aria-label="Record voice" title="Record voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11v1a6 6 0 0 0 12 0v-1m-6 7v3m-3 0h6"/></svg></button>
+      </div>
+      <button id="btn" class="action-btn" aria-label="Send message" title="Send message">↑</button>
+    </div>
+  </section>
+  <div id="hint"></div>
+  <div id="drop-overlay">Drop files into your conversation</div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</div>
+<div id="model-dropdown" role="dialog" aria-label="Choose a model">
+  <input id="model-search" type="search" placeholder="Search models…" aria-label="Search models" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="model-results" autocomplete="off" spellcheck="false">
+  <div id="model-status" role="status" aria-live="polite">Loading models…</div>
+  <div id="model-results" role="listbox" aria-label="Models"></div>
+</div>
+<div id="view-menu" role="dialog" aria-label="View options" hidden>
+  <div class="menu-row"><label for="text-scale">Text size</label><output id="text-scale-value" for="text-scale">100%</output><input id="text-scale" type="range" min="0.85" max="2" step="0.05" value="1"><button id="reset-text-size" title="Reset text size · ⌘0">Reset</button></div>
+  <div class="menu-row"><span>Appearance</span><div role="group" aria-label="Appearance"><button data-appearance-choice="system">Auto</button><button data-appearance-choice="light">Light</button><button data-appearance-choice="dark">Dark</button></div></div>
+  <div class="menu-row"><label for="command-send">Send with ⌘Return</label><input id="command-send" type="checkbox"></div>
+  <div class="menu-row"><button id="autoscroll-btn" aria-pressed="true">Follow new replies</button></div>
+  <div class="menu-row"><button id="find-chat-btn">Find in chat <kbd>⌘F</kbd></button><button id="shortcuts-btn">Shortcuts <kbd>⌘/</kbd></button></div>
+  <div class="menu-row"><button id="settings-btn">Provider settings… <kbd>⌘,</kbd></button></div>
+  <div class="menu-note"><span id="send-hint">Return to send · Shift Return for a new line</span><span class="session-only">Chats stay only for this session.</span></div>
+</div>
+<dialog id="ui-dialog" aria-labelledby="ui-dialog-title"></dialog>
+<template id="empty-template">
+  <div id="empty-state">
+    <h1>How can I help?</h1>
+    <p>Type a message or drop a file.</p>
+  </div>
+</template>

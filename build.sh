@@ -45,6 +45,11 @@ for arch in arm64 x86_64; do
   xcrun swift build "${args[@]}"
   bin_dir="$(xcrun swift build "${args[@]}" --show-bin-path)"
   binaries+=("$bin_dir/Ghostbar")
+  if [[ "$arch" == arm64 ]]; then
+    resource_bundle="$bin_dir/Ghostbar_Ghostbar.bundle"
+    [[ -d "$resource_bundle" ]] || { printf 'Missing SwiftPM resource bundle: %s\n' "$resource_bundle" >&2; exit 1; }
+    ditto "$resource_bundle" "$APP/Contents/Resources/Ghostbar_Ghostbar.bundle"
+  fi
 done
 xcrun lipo -create "${binaries[@]}" -output "$APP/Contents/MacOS/Ghostbar"
 chmod 755 "$APP/Contents/MacOS/Ghostbar"
@@ -118,6 +123,7 @@ MOUNTED="$WORK/mount"
 codesign --verify --deep --strict --verbose=2 "$MOUNTED/Ghostbar.app"
 xcrun lipo "$MOUNTED/Ghostbar.app/Contents/MacOS/Ghostbar" -verify_arch arm64 x86_64
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$MOUNTED/Ghostbar.app/Contents/Info.plist")" == "$VERSION" ]]
+diff -qr "$APP/Contents/Resources/Ghostbar_Ghostbar.bundle" "$MOUNTED/Ghostbar.app/Contents/Resources/Ghostbar_Ghostbar.bundle"
 hdiutil detach "$MOUNTED" -quiet
 MOUNTED=""
 

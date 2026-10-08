@@ -1,0 +1,19 @@
+/* CSS; rich-content.css; use the host chat's colors and system typography. */
+.body.rendered p{margin:6px 0;line-height:1.55}
+.body.rendered h4,.body.rendered h5,.body.rendered h6{margin:10px 0 4px;font-size:1em}
+.body.rendered blockquote{margin:8px 0;padding:2px 12px;border-left:3px solid var(--accent,#4ade80);color:var(--muted,#b0b0b8)}
+.body.rendered table{display:block;max-width:100%;width:max-content;overflow-x:auto;border-collapse:collapse;margin:10px 0;font-size:.94em}
+.body.rendered th,.body.rendered td{border:1px solid var(--border,#393941);padding:7px 10px;vertical-align:top}
+.body.rendered th{background:rgba(255,255,255,.06);font-weight:600}
+.body.rendered input[type=checkbox]{margin-right:6px;accent-color:var(--accent,#4ade80);vertical-align:middle}
+.body.rendered li>p{margin:4px 0}
+.body.rendered pre code.hljs{display:block;overflow:visible;background:transparent;color:#e6edf3;padding:0;white-space:pre;tab-size:4}
+.body.rendered .math-inline{white-space:normal}
+.body.rendered .math-display{display:block;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:4px 0}
+.body.rendered .math-display>.katex-display{margin:8px 0}
+.body.rendered .math-block{margin:8px 0;max-width:100%}
+.body.rendered .katex{font-size:1.1em;text-indent:0;white-space:nowrap}
+.body.rendered .math-error{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted,#b0b0b8)}
+.body.rendered .markdown-image{color:var(--muted,#b0b0b8);font-size:.94em}
+.body.rendered .render-fallback{white-space:pre-wrap;overflow-wrap:anywhere}
+.body.rendered a:focus-visible{outline:2px solid var(--accent,#4ade80);outline-offset:3px}

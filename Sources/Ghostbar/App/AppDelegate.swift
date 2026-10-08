@@ -21,8 +21,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func hotKeyToggleChat() {
         if chatWindow == nil { chatWindow = ChatWindow() }
-        if chatWindow?.window.isVisible == true {
-            chatWindow?.window.orderOut(nil)
+        if chatWindow?.window.isVisible == true && chatWindow?.isHiding == false {
+            chatWindow?.hideWithoutActivating()
         } else {
             chatWindow?.showWithoutActivating()
         }
@@ -83,24 +83,34 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true) // Settings is an explicit editing action.
         let cfg = BackendConfig.current
 
-        let screenW = NSScreen.main?.frame.width ?? 1440
-        let pad: CGFloat = 20
-        let panelW  = (screenW - 200) * 0.54
-        let fieldW  = panelW - 2 * pad - 90
+        let visibleFrame = (chatWindow?.window.screen ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let pad: CGFloat = 24
+        let panelW = min(600, visibleFrame.width - 32)
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: panelW, height: 450),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: panelW, height: 720),
+            styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         panel.title = "Settings"
-        panel.center()
         panel.sharingType = .none
-        panel.appearance = NSAppearance(named: .darkAqua)
-        panel.backgroundColor = NSColor(red: 41/255, green: 44/255, blue: 51/255, alpha: 1)
-        panel.alphaValue = 0.9
+        switch UserDefaults.standard.string(forKey: "uiAppearance") {
+        case "light": panel.appearance = NSAppearance(named: .aqua)
+        case "dark": panel.appearance = NSAppearance(named: .darkAqua)
+        default: panel.appearance = nil
+        }
+        panel.titlebarAppearsTransparent = true
+        panel.backgroundColor = .clear
         panel.isOpaque = false
+        panel.isReleasedWhenClosed = false
+        let titlebarHeight = panel.frame.height - panel.contentRect(forFrameRect: panel.frame).height
+        let availableHeight = visibleFrame.height - titlebarHeight - 32
+        panel.setContentSize(NSSize(width: panelW, height: min(720, availableHeight)))
+        panel.contentMinSize = NSSize(width: min(480, panelW), height: min(420, availableHeight))
+        panel.setFrameOrigin(NSPoint(x: visibleFrame.midX - panel.frame.width / 2,
+                                     y: visibleFrame.midY - panel.frame.height / 2))
 
         struct Preset {
             let label: String
@@ -126,37 +136,81 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment   = .leading
-        stack.spacing     = 9
+        stack.spacing     = 12
+        stack.detachesHiddenViews = false
 
-        let backendRow = NSStackView()
-        backendRow.orientation = .horizontal
-        backendRow.spacing = 8
-        let backendLabel = NSTextField(labelWithString: "Backend:")
-        backendLabel.frame.size.width = 70
+        func addFormView(_ view: NSView) {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            stack.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+
+        func addSection(_ title: String, separated: Bool = true) {
+            if separated {
+                let separator = NSBox()
+                separator.boxType = .separator
+                addFormView(separator)
+                if let previous = stack.arrangedSubviews.dropLast().last {
+                    stack.setCustomSpacing(24, after: previous)
+                }
+                stack.setCustomSpacing(20, after: separator)
+            }
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 15, weight: .semibold)
+            label.textColor = .labelColor
+            addFormView(label)
+            stack.setCustomSpacing(16, after: label)
+        }
+
+        func formRow(_ title: String, controls: [NSView]) -> NSStackView {
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 13, weight: .medium)
+            label.textColor = .labelColor
+            label.widthAnchor.constraint(equalToConstant: 96).isActive = true
+            let row = NSStackView(views: [label] + controls)
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 12
+            row.detachesHiddenViews = false
+            label.leadingAnchor.constraint(equalTo: row.leadingAnchor).isActive = true
+            controls.last?.trailingAnchor.constraint(equalTo: row.trailingAnchor).isActive = true
+            for view in controls {
+                view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                if let control = view as? NSControl {
+                    control.font = .systemFont(ofSize: 14)
+                    control.controlSize = .large
+                    control.setAccessibilityLabel(title)
+                    control.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
+                }
+                if let field = view as? NSTextField {
+                    field.textColor = .textColor
+                    field.backgroundColor = .textBackgroundColor
+                }
+            }
+            return row
+        }
+
+        func helpText(_ text: String) -> NSTextField {
+            let label = NSTextField(wrappingLabelWithString: text)
+            label.font = .systemFont(ofSize: 13)
+            label.textColor = .secondaryLabelColor
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.setContentCompressionResistancePriority(.required, for: .vertical)
+            return label
+        }
+
         let backendPopup = NSPopUpButton(frame: .zero, pullsDown: false)
         backendPopup.addItems(withTitles: presets.map(\.label))
         backendPopup.selectItem(at: selectedIdx)
-        backendRow.addArrangedSubview(backendLabel)
-        backendRow.addArrangedSubview(backendPopup)
+        let backendRow = formRow("Backend", controls: [backendPopup])
 
-        let urlRow = NSStackView()
-        urlRow.orientation = .horizontal
-        urlRow.spacing = 8
-        let urlLabel = NSTextField(labelWithString: "URL:")
-        urlLabel.frame.size.width = 70
-        let urlField = NSTextField(frame: NSRect(x: 0, y: 0, width: fieldW, height: 24))
+        let urlField = NSTextField()
         urlField.stringValue = cfg.url
-        urlField.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         urlField.placeholderString = "http://localhost:11434"
-        urlField.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        urlField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        urlRow.addArrangedSubview(urlLabel)
-        urlRow.addArrangedSubview(urlField)
+        let urlRow = formRow("URL", controls: [urlField])
 
-        let hint = NSTextField(labelWithString: presets[selectedIdx].hint)
-        hint.textColor = .secondaryLabelColor
-        hint.font = NSFont.systemFont(ofSize: 10)
-        hint.maximumNumberOfLines = 1
+        let hint = helpText(presets[selectedIdx].hint)
 
         class BackendPopupHandler: NSObject {
             weak var urlField: NSTextField?
@@ -180,17 +234,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         backendPopup.target = bpHandler
         backendPopup.action = #selector(BackendPopupHandler.handle)
 
-        let keyRow = NSStackView()
-        keyRow.orientation = .horizontal
-        keyRow.spacing = 8
-        let keyLabel = NSTextField(labelWithString: "API key:")
-        keyLabel.frame.size.width = 70
-        let keyField = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: fieldW, height: 24))
+        let keyField = NSSecureTextField()
         keyField.stringValue = cfg.apiKey
-        keyField.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         keyField.placeholderString = "Optional"
-        keyRow.addArrangedSubview(keyLabel)
-        keyRow.addArrangedSubview(keyField)
+        let keyRow = formRow("API key", controls: [keyField])
 
         class BackendTestHandler: NSObject {
             weak var urlField: NSTextField?
@@ -200,6 +247,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             weak var refreshBtn: NSButton?
             var modelPicker: PrivateDropdown?
             var presets: [Preset] = []
+            var refreshID = UUID()
 
             var currentType: BackendType {
                 let idx = backendPopup?.indexOfSelectedItem ?? 0
@@ -239,11 +287,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 let backend  = currentType
                 let isOllama = backend == .ollama
                 let apiKey   = keyField?.stringValue ?? ""
+                let requestID = UUID()
+                refreshID = requestID
                 refreshBtn?.isEnabled = false
-                picker.items = ["Loading…"]
+                picker.emptyMessage = "Loading models…"
+                picker.items = []
                 let endpoint = isOllama ? "\(url)/api/tags" : "\(url)/models"
                 guard let reqURL = URL(string: endpoint) else {
-                    picker.items = ["Invalid URL"]
+                    picker.emptyMessage = "Invalid URL"
                     refreshBtn?.isEnabled = true
                     return
                 }
@@ -254,9 +305,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 } else if !apiKey.isEmpty {
                     req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
                 }
-                URLSession.shared.dataTask(with: req) { [weak self] data, response, _ in
+                URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
                     var names: [String] = []
-                    if let data = data {
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    if let data = data, (200..<300).contains(status) {
                         if isOllama {
                             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                                let models = json["models"] as? [[String: Any]] {
@@ -269,15 +321,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                             }
                         }
                     }
-                    let ok = !names.isEmpty
                     RunLoop.main.perform(inModes: [.common]) { [weak self] in
-                        picker.items = ok ? names : ["No models found"]
-                        if ok {
-                            if picker.selected.isEmpty || !names.contains(picker.selected) {
-                                picker.selected = names[0]
-                            }
+                        guard let self, self.refreshID == requestID else { return }
+                        self.refreshBtn?.isEnabled = true
+                        guard self.currentType == backend,
+                              self.urlField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == url,
+                              self.keyField?.stringValue == apiKey else {
+                            picker.emptyMessage = "Provider changed — refresh models."
+                            picker.items = []
+                            return
                         }
-                        self?.refreshBtn?.isEnabled = true
+                        picker.emptyMessage = error != nil ? "Could not load models. Try Refresh." :
+                            !(200..<300).contains(status) ? "Could not load models (HTTP \(status))." : "No models found"
+                        picker.items = Array(Set(names.filter { !$0.isEmpty && $0.utf8.count <= 1024 })).sorted()
+                        if picker.selected.isEmpty, let first = picker.items.first { picker.selected = first }
                     }
                 }.resume()
             }
@@ -285,30 +342,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let testRow = NSStackView()
         testRow.orientation = .horizontal
-        testRow.spacing = 8
-        let testBtn = NSButton(title: "Test", target: nil, action: nil)
+        testRow.alignment = .centerY
+        testRow.spacing = 12
+        let testBtn = NSButton(title: "Test Connection", target: nil, action: nil)
         testBtn.bezelStyle = .rounded
-        testBtn.font = NSFont.systemFont(ofSize: 11)
-        let statusLbl = NSTextField(labelWithString: "")
-        statusLbl.font = NSFont.systemFont(ofSize: 11)
-        statusLbl.textColor = .secondaryLabelColor
+        testBtn.font = .systemFont(ofSize: 14)
+        testBtn.controlSize = .large
+        testBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let statusLbl = helpText("")
         testRow.addArrangedSubview(testBtn)
         testRow.addArrangedSubview(statusLbl)
 
         let modelPicker = PrivateDropdown()
         modelPicker.selected = UserDefaults.standard.string(forKey: "selectedModel") ?? ""
-        modelPicker.onSelect = { model in UserDefaults.standard.set(model, forKey: "selectedModel") }
-        let modelsRow = NSStackView()
-        modelsRow.orientation = .horizontal
-        modelsRow.spacing = 8
-        let modelsLabel = NSTextField(labelWithString: "Model:")
-        modelsLabel.frame.size.width = 70
         let refreshBtn = NSButton(title: "", target: nil, action: nil)
-        refreshBtn.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh")
+        refreshBtn.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh models")
         refreshBtn.bezelStyle = .rounded
-        modelsRow.addArrangedSubview(modelsLabel)
-        modelsRow.addArrangedSubview(modelPicker.button)
-        modelsRow.addArrangedSubview(refreshBtn)
+        refreshBtn.toolTip = "Refresh models"
+        let modelsRow = formRow("Model", controls: [modelPicker.button, refreshBtn])
+        refreshBtn.setAccessibilityLabel("Refresh models")
+        refreshBtn.widthAnchor.constraint(equalToConstant: 36).isActive = true
         objc_setAssociatedObject(stack, "modelPicker", modelPicker, .OBJC_ASSOCIATION_RETAIN)
 
         let testHandler = BackendTestHandler()
@@ -326,105 +379,90 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         refreshBtn.action = #selector(BackendTestHandler.refresh)
         testHandler.refresh()
 
-        let shortcutRow = NSStackView()
-        shortcutRow.orientation = .horizontal
-        shortcutRow.spacing = 8
-        let shortcutLabel = NSTextField(labelWithString: "Shortcut:")
-        shortcutLabel.frame.size.width = 70
         let recorder = ShortcutRecorder(storagePrefix: "shortcut", defaultShortcut: .default)
         recorder.onChange = { [weak self] _ in self?.chatWindow?.webView.sendShortcut() }
-        let shortcutHint = NSTextField(labelWithString: "mic  ·  click to record  ·  ↩ = modifier-only  ·  Esc = cancel")
-        shortcutHint.font = NSFont.systemFont(ofSize: 10)
-        shortcutHint.textColor = .secondaryLabelColor
-        shortcutRow.addArrangedSubview(shortcutLabel)
-        shortcutRow.addArrangedSubview(recorder.field)
-        shortcutRow.addArrangedSubview(shortcutHint)
+        let shortcutRow = formRow("Microphone", controls: [recorder.field])
+        let shortcutHint = helpText("Click to record. Return confirms a modifier-only shortcut; Escape cancels.")
         objc_setAssociatedObject(stack, "recorder", recorder, .OBJC_ASSOCIATION_RETAIN)
 
-        let toggleRow = NSStackView()
-        toggleRow.orientation = .horizontal
-        toggleRow.spacing = 8
-        let toggleLabel = NSTextField(labelWithString: "Toggle:")
-        toggleLabel.frame.size.width = 70
         let toggleRecorder = ShortcutRecorder(storagePrefix: "toggleShortcut", defaultShortcut: .defaultToggle)
         toggleRecorder.onChange = { [weak self] s in self?.globalHotKey?.register(s) }
-        let toggleHint = NSTextField(labelWithString: "show/hide window  ·  key required  ·  Esc = cancel")
-        toggleHint.font = NSFont.systemFont(ofSize: 10)
-        toggleHint.textColor = .secondaryLabelColor
-        toggleRow.addArrangedSubview(toggleLabel)
-        toggleRow.addArrangedSubview(toggleRecorder.field)
-        toggleRow.addArrangedSubview(toggleHint)
+        let toggleRow = formRow("Show / Hide", controls: [toggleRecorder.field])
+        let toggleHint = helpText("Show or hide the chat window. A key is required; Escape cancels.")
         objc_setAssociatedObject(stack, "toggleRecorder", toggleRecorder, .OBJC_ASSOCIATION_RETAIN)
 
-        let captureRow = NSStackView()
-        captureRow.orientation = .horizontal
-        captureRow.spacing = 8
-        let captureLabel = NSTextField(labelWithString: "Capture:")
-        captureLabel.frame.size.width = 70
         let captureRecorder = ShortcutRecorder(storagePrefix: "captureShortcut", defaultShortcut: .defaultCapture)
         captureRecorder.onChange = { [weak self] _ in self?.chatWindow?.webView.sendCaptureShortcut() }
-        let captureHint = NSTextField(labelWithString: "screenshot  ·  click to record  ·  Esc = cancel")
-        captureHint.font = NSFont.systemFont(ofSize: 10)
-        captureHint.textColor = .secondaryLabelColor
-        captureRow.addArrangedSubview(captureLabel)
-        captureRow.addArrangedSubview(captureRecorder.field)
-        captureRow.addArrangedSubview(captureHint)
+        let captureRow = formRow("Screenshot", controls: [captureRecorder.field])
+        let captureHint = helpText("Capture a screenshot. Click to record; Escape cancels.")
         objc_setAssociatedObject(stack, "captureRecorder", captureRecorder, .OBJC_ASSOCIATION_RETAIN)
 
-        let sysLabel = NSTextField(labelWithString: "System prompt:")
-        sysLabel.font = NSFont.systemFont(ofSize: 11)
+        let sysLabel = NSTextField(labelWithString: "System prompt")
+        sysLabel.font = .systemFont(ofSize: 13, weight: .medium)
         let sysTextView = NSTextView()
         sysTextView.isEditable = true
         sysTextView.isRichText = false
-        sysTextView.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        sysTextView.font = .systemFont(ofSize: 14)
         sysTextView.string = UserDefaults.standard.string(forKey: "systemPrompt") ?? ""
-        sysTextView.textContainerInset = NSSize(width: 4, height: 4)
-        sysTextView.backgroundColor = NSColor(red: 30/255, green: 32/255, blue: 38/255, alpha: 1)
+        sysTextView.textContainerInset = NSSize(width: 10, height: 10)
+        sysTextView.backgroundColor = .textBackgroundColor
+        sysTextView.textColor = .textColor
+        sysTextView.setAccessibilityLabel("System prompt")
         let sysScroll = NSScrollView()
         sysScroll.documentView = sysTextView
         sysScroll.hasVerticalScroller = true
         sysScroll.autohidesScrollers = true
-        sysScroll.borderType = .lineBorder
-        sysScroll.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
-        sysScroll.wantsLayer = true
-        sysScroll.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        sysScroll.widthAnchor.constraint(equalToConstant: (panelW - 2 * pad) * 0.9).isActive = true
+        sysScroll.borderType = .bezelBorder
+        sysScroll.heightAnchor.constraint(equalToConstant: 112).isActive = true
 
         let sysRow = NSStackView()
         sysRow.orientation = .vertical
         sysRow.alignment = .leading
-        sysRow.spacing = 3
+        sysRow.spacing = 8
         sysRow.addArrangedSubview(sysLabel)
         sysRow.addArrangedSubview(sysScroll)
+        sysScroll.widthAnchor.constraint(equalTo: sysRow.widthAnchor).isActive = true
 
         let shotDefaultText = "Look at this screenshot. Find any programming problem, error, or bug and explain how to fix it."
-        let shotLabel = NSTextField(labelWithString: "Screenshot prompt:")
-        shotLabel.font = NSFont.systemFont(ofSize: 11)
+        let shotLabel = NSTextField(labelWithString: "Screenshot prompt")
+        shotLabel.font = .systemFont(ofSize: 13, weight: .medium)
         let shotDefaultBtn = NSButton(title: "Default", target: nil, action: nil)
         shotDefaultBtn.bezelStyle = .rounded
-        shotDefaultBtn.font = NSFont.systemFont(ofSize: 10)
+        shotDefaultBtn.font = .systemFont(ofSize: 13)
+        shotDefaultBtn.toolTip = "Restore the default screenshot prompt"
         let shotLabelRow = NSStackView()
         shotLabelRow.orientation = .horizontal
+        shotLabelRow.alignment = .centerY
         shotLabelRow.spacing = 8
         shotLabelRow.addArrangedSubview(shotLabel)
+        shotLabelRow.addArrangedSubview(NSView())
         shotLabelRow.addArrangedSubview(shotDefaultBtn)
 
         let shotTextView = NSTextView()
         shotTextView.isEditable = true
         shotTextView.isRichText = false
-        shotTextView.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        shotTextView.font = .systemFont(ofSize: 14)
         shotTextView.string = UserDefaults.standard.string(forKey: "screenshotPrompt") ?? ""
-        shotTextView.textContainerInset = NSSize(width: 4, height: 4)
-        shotTextView.backgroundColor = NSColor(red: 30/255, green: 32/255, blue: 38/255, alpha: 1)
+        shotTextView.textContainerInset = NSSize(width: 10, height: 10)
+        shotTextView.backgroundColor = .textBackgroundColor
+        shotTextView.textColor = .textColor
+        shotTextView.setAccessibilityLabel("Screenshot prompt")
         let shotScroll = NSScrollView()
         shotScroll.documentView = shotTextView
         shotScroll.hasVerticalScroller = true
         shotScroll.autohidesScrollers = true
-        shotScroll.borderType = .lineBorder
-        shotScroll.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
-        shotScroll.wantsLayer = true
-        shotScroll.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        shotScroll.widthAnchor.constraint(equalToConstant: (panelW - 2 * pad) * 0.9).isActive = true
+        shotScroll.borderType = .bezelBorder
+        shotScroll.heightAnchor.constraint(equalToConstant: 112).isActive = true
+
+        for textView in [sysTextView, shotTextView] {
+            textView.isVerticallyResizable = true
+            textView.isHorizontallyResizable = false
+            textView.autoresizingMask = [.width]
+            textView.minSize = .zero
+            textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            textView.textContainer?.widthTracksTextView = true
+            textView.textContainer?.containerSize = NSSize(width: panelW - 2 * pad, height: .greatestFiniteMagnitude)
+        }
 
         class DefaultBtnHandler: NSObject {
             weak var textView: NSTextView?
@@ -441,28 +479,32 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let shotRow = NSStackView()
         shotRow.orientation = .vertical
         shotRow.alignment = .leading
-        shotRow.spacing = 3
+        shotRow.spacing = 8
         shotRow.addArrangedSubview(shotLabelRow)
         shotRow.addArrangedSubview(shotScroll)
+        shotLabelRow.widthAnchor.constraint(equalTo: shotRow.widthAnchor).isActive = true
+        shotScroll.widthAnchor.constraint(equalTo: shotRow.widthAnchor).isActive = true
 
-        stack.addArrangedSubview(backendRow)
-        stack.addArrangedSubview(urlRow)
-        stack.addArrangedSubview(hint)
-        stack.addArrangedSubview(keyRow)
-        stack.addArrangedSubview(testRow)
-        stack.addArrangedSubview(modelsRow)
-        stack.addArrangedSubview(shortcutRow)
-        stack.addArrangedSubview(captureRow)
-        stack.addArrangedSubview(toggleRow)
-        stack.addArrangedSubview(sysRow)
-        stack.addArrangedSubview(shotRow)
-        stack.setCustomSpacing(2, after: shotRow)
+        addSection("Connection", separated: false)
+        for view in [backendRow, urlRow, hint, keyRow, testRow, modelsRow] { addFormView(view) }
+        addSection("Shortcuts")
+        for view in [shortcutRow, shortcutHint, captureRow, captureHint, toggleRow, toggleHint] { addFormView(view) }
+        for row in [shortcutRow, captureRow, toggleRow] { stack.setCustomSpacing(4, after: row) }
+        addSection("Prompts")
+        addFormView(sysRow)
+        addFormView(shotRow)
 
         var saved = false
         let saveBtn   = NSButton(title: "Save",   target: nil, action: nil)
         let cancelBtn = NSButton(title: "Cancel", target: nil, action: nil)
         saveBtn.bezelStyle   = .rounded
         cancelBtn.bezelStyle = .rounded
+        for button in [saveBtn, cancelBtn] {
+            button.font = .systemFont(ofSize: 14, weight: .medium)
+            button.controlSize = .large
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 88).isActive = true
+        }
+        saveBtn.bezelColor = NSColor(srgbRed: 0.10, green: 0.48, blue: 0.37, alpha: 1)
         saveBtn.keyEquivalent   = "\r"
         cancelBtn.keyEquivalent = "\u{1b}"
 
@@ -480,40 +522,73 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let btnRow = NSStackView()
         btnRow.orientation = .horizontal
-        btnRow.spacing = 8
+        btnRow.alignment = .centerY
+        btnRow.spacing = 12
         btnRow.addArrangedSubview(NSView())
         btnRow.addArrangedSubview(cancelBtn)
         btnRow.addArrangedSubview(saveBtn)
 
-        let iconView = NSImageView()
-        iconView.image = NSApp.applicationIconImage
-        iconView.imageScaling = .scaleProportionallyDown
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.widthAnchor.constraint(equalToConstant: 64).isActive = true
-        iconView.heightAnchor.constraint(equalToConstant: 64).isActive = true
+        let content = NSView(frame: NSRect(origin: .zero, size: panel.contentRect(forFrameRect: panel.frame).size))
+        panel.contentView = ChatWindow.makeShell(content: content, frame: content.bounds,
+            reducedTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+        let heading = NSTextField(labelWithString: "Make Ghostbar yours")
+        heading.font = .systemFont(ofSize: 22, weight: .semibold)
+        heading.textColor = .labelColor
+        let subtitle = helpText("Connection, keyboard shortcuts, and instructions for your assistant.")
+        let header = NSStackView(views: [heading, subtitle])
+        header.orientation = .vertical
+        header.alignment = .leading
+        header.spacing = 6
+        subtitle.widthAnchor.constraint(equalTo: header.widthAnchor).isActive = true
 
+        let formScroll = NSScrollView()
+        formScroll.drawsBackground = false
+        formScroll.hasVerticalScroller = true
+        formScroll.autohidesScrollers = true
+        formScroll.horizontalScrollElasticity = .none
+        // A flipped document opens at Connection, even when the form exceeds the screen.
+        class SettingsDocument: NSView {
+            override var isFlipped: Bool { true }
+        }
+        let document = SettingsDocument()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        formScroll.documentView = document
+        document.addSubview(stack)
+        let footerRule = NSBox()
+        footerRule.boxType = .separator
+        for view in [header, formScroll, footerRule, btnRow] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+        }
         stack.translatesAutoresizingMaskIntoConstraints = false
-        btnRow.translatesAutoresizingMaskIntoConstraints = false
-
-        if let cv = panel.contentView {
-            cv.wantsLayer = true
-            cv.layer?.backgroundColor = NSColor(red: 41/255, green: 44/255, blue: 51/255, alpha: 1).cgColor
-            cv.addSubview(iconView)
-            cv.addSubview(stack)
-            cv.addSubview(btnRow)
-            NSLayoutConstraint.activate([
-                iconView.centerXAnchor.constraint(equalTo: cv.centerXAnchor),
-                iconView.topAnchor.constraint(equalTo: cv.topAnchor, constant: pad),
-
-                stack.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 10),
-                stack.leadingAnchor.constraint(equalTo: cv.leadingAnchor, constant: pad),
-                stack.trailingAnchor.constraint(equalTo: cv.trailingAnchor, constant: -pad),
-
-                btnRow.topAnchor.constraint(equalTo: stack.bottomAnchor, constant: 6),
-                btnRow.leadingAnchor.constraint(equalTo: cv.leadingAnchor, constant: pad),
-                btnRow.trailingAnchor.constraint(equalTo: cv.trailingAnchor, constant: -pad),
-                btnRow.bottomAnchor.constraint(equalTo: cv.bottomAnchor, constant: -pad),
-            ])
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            header.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: pad),
+            header.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -pad),
+            formScroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 20),
+            formScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            formScroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            formScroll.bottomAnchor.constraint(equalTo: footerRule.topAnchor, constant: -8),
+            document.topAnchor.constraint(equalTo: formScroll.contentView.topAnchor),
+            document.leadingAnchor.constraint(equalTo: formScroll.contentView.leadingAnchor),
+            document.widthAnchor.constraint(equalTo: formScroll.contentView.widthAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 4),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: pad),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -pad),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -20),
+            footerRule.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: pad),
+            footerRule.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -pad),
+            btnRow.topAnchor.constraint(equalTo: footerRule.bottomAnchor, constant: 12),
+            btnRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: pad),
+            btnRow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -pad),
+            btnRow.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+        ])
+        // Keep the footer in the key loop regardless of scroll position.
+        let keyViews: [NSView] = [backendPopup, urlField, keyField, testBtn, modelPicker.button,
+                                  refreshBtn, sysTextView, shotDefaultBtn, shotTextView, cancelBtn, saveBtn]
+        panel.autorecalculatesKeyViewLoop = false
+        for (index, view) in keyViews.enumerated() {
+            view.nextKeyView = keyViews[(index + 1) % keyViews.count]
         }
 
         objc_setAssociatedObject(panel, "btnHandler", btnHandler, .OBJC_ASSOCIATION_RETAIN)
@@ -534,11 +609,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             )
             if newCfg.url.isEmpty { newCfg.url = preset.url }
             BackendConfig.current = newCfg
+            if !modelPicker.selected.isEmpty {
+                UserDefaults.standard.set(modelPicker.selected, forKey: "selectedModel")
+            }
             let sysPrompt = sysTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
             UserDefaults.standard.set(sysPrompt.isEmpty ? nil : sysPrompt, forKey: "systemPrompt")
             let shotPrompt = shotTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
             UserDefaults.standard.set(shotPrompt.isEmpty ? nil : shotPrompt, forKey: "screenshotPrompt")
             chatWindow?.webView.sendScreenshotPrompt()
+            chatWindow?.webView.sendSavedModel()
             chatWindow?.webView.fetchModels()
         }
     }

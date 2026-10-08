@@ -17,9 +17,41 @@ The original Swift/AppKit app and its Git history are retained.
 - A **Pin: on/off** control in the chat header. On keeps Ghostbar above ordinary
   app windows using the macOS floating level; off restores normal window stacking.
   The choice is saved across launches, and the default is on.
+- **New chat** in the header confirms before clearing messages, drafts, and
+  attachments. It stops the response/recording while keeping your model and settings.
 - Opening chat from the hotkey or menu brings up a non-activating panel, leaving
   keyboard focus in your current app. Click Ghostbar to move keyboard input into
   the panel when you want to type. Opening Settings intentionally activates it.
+- Searchable model pickers in both chat and Settings. Type a name, use arrows
+  and Enter to choose, or Escape to close. Chat selections save immediately;
+  Settings selections save with the form. Exact model IDs survive app/system
+  restarts, including model variant suffixes.
+- Rendered equations, syntax-highlighted code with **Copy code** buttons, tables,
+  task lists, and nested Markdown. Formatting updates while answers stream.
+- Screenshot and file attachments through **⌘V**, **drag-and-drop**, or the **+**
+  button. Previews can be removed before sending; files stay with their original
+  messages in follow-up requests and retries.
+- A rebuilt **Liquid Glass layout** with a quiet header, readable conversation,
+  floating composer, upward-opening model search, and adaptive light/dark appearance.
+  Uses native Liquid Glass on macOS 26 when built with the macOS 26 SDK; older
+  macOS/SDKs use native frosted material. Reduce Transparency uses an opaque surface.
+- Minimal chrome: icon-only New chat/Pin/More controls, a compact composer, and
+  neutral glass. Keyboard/session hints live in **More (•••)**.
+  Window fades, menu entrances, message/attachment arrivals, and button feedback
+  use brief animations and respect macOS Reduce Motion.
+- **Capture** in the composer takes a screenshot and attaches it for review.
+  **Quickcapture** captures and immediately sends the new screenshot with your
+  configured screenshot prompt (or a general screenshot-reading prompt). It uses
+  the selected model/Web setting and normal conversation context, preserves any
+  unsent text/files, and never sends on capture failure. It is disabled during a
+  response, import, or message edit. New chat cancels a pending Quickcapture.
+- **View options** in the header: text scaling from 85–200%, Auto/Light/Dark
+  appearance, send-with-Command-Return, follow-new-replies, find, and shortcut help.
+  Display preferences persist. Increase Contrast and Reduce Motion are respected.
+- **Edit** a sent prompt and resend it with its original attachments. Later replies
+  are replaced; an unrelated unsent draft is restored afterward. Cancel preserves it.
+- **Wrap** long code lines, **Jump to latest** without losing your reading position,
+  and click an image thumbnail for a larger preview.
 
 Web search requires a model and endpoint supporting the Responses API's
 `web_search` tool. An OpenAI-compatible Chat Completions endpoint alone is not
@@ -29,6 +61,7 @@ enough. Requests use your configured API key, and provider usage charges apply.
 
 Requirements: macOS 13 or later and Xcode Command Line Tools with Swift 5.9+.
 The packaging script builds both Apple Silicon and Intel slices.
+Build using Xcode 26 / the macOS 26 SDK for the native Liquid Glass shell.
 
 ```bash
 git clone https://github.com/3xecutablefile/ghostbar-web-search.git
@@ -157,10 +190,49 @@ Transcription fills the input box; press Enter to send it.
 | Start/stop microphone, with chat focused | Press and release Command+Option |
 | Capture screenshot, with chat focused | Press and release Command+Shift |
 | Send / new line | Enter / Shift+Enter |
+| New chat / find in chat | Command+N / Command+F |
+| Attach files / stop response | Command+O / Command+. |
+| Increase / decrease / reset text size | Command+Plus / Command+Minus / Command+0 |
+| View keyboard shortcuts / provider settings | Command+/ / Command+, |
+| Hide the chat window | Command+W or Escape |
 
 Shortcut bindings are editable in Settings. Screenshots require a vision-capable
 model. Screen-capture exclusion is inherited from upstream and depends on macOS
 and the capture application; universal invisibility is not verified here.
+
+The new shortcuts apply while Ghostbar has keyboard focus. Escape first dismisses
+an open dialog, menu, search, or edit; hiding the window preserves the draft.
+Conversations are session-only and are not saved across app restarts. **New chat**
+is destructive after confirmation. Attachment import and completed responses do
+not move keyboard focus away from what you are editing.
+
+### Attachments, Math, and Code
+
+Click the chat input, then **⌘V** to attach a screenshot from the clipboard or
+files copied in Finder. You can also drop files anywhere over the chat or click
+**+** to choose several files. Ordinary pasted text stays in the input. Press
+Enter to send, or Shift+Enter for a new line; files can be sent without a message.
+
+| Files | Handling |
+|---|---|
+| PNG, JPEG, TIFF, HEIC and other single-frame ImageIO images | Converted to PNG, up to 2048 px on the longest side; requires a vision model |
+| PDF | Sent as a document to OpenAI/OpenRouter/Anthropic and Responses; Ollama receives extracted text |
+| Code, TXT, Markdown, JSON, CSV, logs, other UTF-8/UTF-16 text | Read locally and included as named text attachments |
+| DOCX, DOC, RTF, ODT, XLSX, PPTX | Text extracted locally; spreadsheet values use the file's cached values |
+
+Limits: **16 files / 64 MiB per import**, **32 MiB per file**, and **128 MiB / 256
+attachments per chat session**, including converted content. PDFs allow up to
+100 pages; extracted text is limited to 2 MiB. DOC/RTF input is limited to 2 MiB;
+Office ZIP formats allow 16 MiB expanded content. Empty, encrypted, animated,
+unreadable, or unsupported binary files produce an error. Office formatting,
+embedded images/charts, video, audio, and archives are not interpreted. A provider
+may impose lower limits; PDF/image support depends on the chosen model.
+
+Math supports `\(...\)`, `\[...\]`, `$...$`, and `$$...$$`. Code fences preserve
+indentation and display their language. **Copy code** copies the code alone;
+the message copy button copies original Markdown/LaTeX. Code is displayed, not
+executed. All rendering libraries and math fonts are bundled for offline use;
+their versions/licenses are in `Sources/Ghostbar/Resources/WebAssets/README.md`.
 
 ### Wallpaper-Only Screenshots After a Rebuild
 
@@ -177,10 +249,11 @@ is missing, rather than accepting a wallpaper-only image as a successful capture
   configuration, keys, conversation data, model downloads, or app backups.
 - The existing app stores its settings and API key in macOS UserDefaults, not
   Keychain. Do not commit preference exports or local handoff files.
-- Prompts, relevant history, and attached screenshots go to your chosen provider.
+- Prompts, relevant history, and attached file contents go to your chosen provider
+  when you send. Importing/previewing a file does not upload it.
   Web-search queries are processed by that provider's search infrastructure.
-- Whisper audio transcription runs locally. The inherited chat stylesheet also
-  requests JetBrains Mono from Google Fonts, including with a local AI backend.
+- Whisper audio transcription and document text extraction run locally. Chat uses
+  system fonts and bundled math fonts; it makes no Google Fonts/CDN requests.
 
 ## Check the Changes
 
@@ -188,22 +261,25 @@ Run on macOS in a GUI session; no API key is needed for the regression check:
 
 ```bash
 swift build -c release
-swiftc \
-  Sources/Ghostbar/Streaming/StreamParsers.swift \
-  Sources/Ghostbar/Streaming/StreamDelegate.swift \
-  Sources/Ghostbar/Resources/ChatHTML.swift \
-  Checks/WebSearchCheck.swift \
-  -o .build/web-search-check
-.build/web-search-check
+bash Checks/run.sh
 ```
 
 Checks cover SSE framing, split Unicode, citation validation/deduplication,
 terminal events, errors, existing parsers, Web controls, retry, Stop, and link
-handling in WKWebView. Live API capability was also verified on Azure; the
-in-app end-to-end test is separate from these automated checks.
+handling in WKWebView, rendered math/code, raw copy, attachment formats/limits,
+provider payloads, clipboard/drop import bridges, and attachment history/retries.
+Checks use fixture files and captured requests, with no provider calls. Physical
+keyboard/Finder gestures and live provider acceptance are separate integration checks.
+
+## UI Design References
+
+The interface follows [Apple's Liquid Glass/AppKit guidance](https://developer.apple.com/videos/play/wwdc2025/310/)
+for native material, concentric corners, and readable content, plus its
+[accessibility guidance](https://developer.apple.com/design/human-interface-guidelines/accessibility).
+Desktop interaction references include [ChatGPT's companion window and keyboard controls](https://help.openai.com/en/articles/9703738-chatgpt-macos-app-release-notes)
+and [Raycast AI Chat's code/attachment interactions](https://manual.raycast.com/ai/ai-chat).
 
 ## Upstream
 
 Original project: [rbc33/Ghostbar](https://github.com/rbc33/Ghostbar).
-This fork started at upstream commit `7d895c0`. The inherited `index.html` is an
-archived upstream landing page; the setup instructions for this fork are above.
+This fork started at upstream commit `7d895c0`.

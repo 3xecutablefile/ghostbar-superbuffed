@@ -1,77 +1,257 @@
 import WebKit
 import AVFoundation
 
+struct ChatUISettings: Equatable {
+    private(set) var textScale: Double = 1
+    private(set) var appearance = "system"
+    private(set) var sendWithCommand = false
+
+    init() {}
+
+    init?(message: Any) {
+        guard let values = message as? [String: Any],
+              let scale = Self.validScale(values["textScale"]),
+              let appearance = Self.validAppearance(values["appearance"]),
+              let sendWithCommand = Self.validBool(values["sendWithCommand"]) else { return nil }
+        self.textScale = scale
+        self.appearance = appearance
+        self.sendWithCommand = sendWithCommand
+    }
+
+    init(defaults: UserDefaults) {
+        textScale = Self.validScale(defaults.object(forKey: "uiTextScale")) ?? 1
+        appearance = Self.validAppearance(defaults.object(forKey: "uiAppearance")) ?? "system"
+        sendWithCommand = Self.validBool(defaults.object(forKey: "uiSendWithCommand")) ?? false
+    }
+
+    private static func validScale(_ value: Any?) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite, (0.85...2).contains(number.doubleValue) else { return nil }
+        return number.doubleValue
+    }
+
+    private static func validAppearance(_ value: Any?) -> String? {
+        guard let value = value as? String, ["system", "light", "dark"].contains(value) else { return nil }
+        return value
+    }
+
+    private static func validBool(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
+    func save(to defaults: UserDefaults) {
+        // CFPreferences considers true == 1; replace corrupt equal-valued types before setting.
+        if Self.validScale(defaults.object(forKey: "uiTextScale")) == nil { defaults.removeObject(forKey: "uiTextScale") }
+        if Self.validBool(defaults.object(forKey: "uiSendWithCommand")) == nil { defaults.removeObject(forKey: "uiSendWithCommand") }
+        defaults.set(textScale, forKey: "uiTextScale")
+        defaults.set(appearance, forKey: "uiAppearance")
+        defaults.set(sendWithCommand, forKey: "uiSendWithCommand")
+    }
+
+    var json: String {
+        // Fixed keys and validated primitive values always form a JSON object.
+        let values: [String: Any] = ["textScale": textScale, "appearance": appearance, "sendWithCommand": sendWithCommand]
+        return String(decoding: try! JSONSerialization.data(withJSONObject: values), as: UTF8.self)
+    }
+
+    var nativeAppearance: NSAppearance? {
+        switch appearance {
+        case "light": return NSAppearance(named: .aqua)
+        case "dark": return NSAppearance(named: .darkAqua)
+        default: return nil
+        }
+    }
+}
+
+final class AttachmentWebView: WKWebView {
+    var importPasteboard: ((NSPasteboard) -> Bool)?
+
+    override init(frame: NSRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        registerForDraggedTypes([.fileURL, .png, .tiff])
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(frame:configuration:)") }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v",
+           let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self),
+           importPasteboard?(.general) == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    @objc func paste(_ sender: Any?) {
+        if importPasteboard?(.general) != true {
+            // WKContentView owns ordinary text paste and its undo/selection behavior.
+            if let responder = window?.firstResponder, responder !== self, responder.responds(to: #selector(paste(_:))) {
+                _ = responder.perform(#selector(paste(_:)), with: sender)
+            }
+        }
+    }
+
+    private func hasAttachments(_ pasteboard: NSPasteboard) -> Bool {
+        pasteboard.availableType(from: [.fileURL, .png, .tiff]) != nil
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        hasAttachments(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        hasAttachments(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        hasAttachments(sender.draggingPasteboard) || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if hasAttachments(sender.draggingPasteboard) { return importPasteboard?(sender.draggingPasteboard) ?? false }
+        return super.performDragOperation(sender)
+    }
+}
+
 class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
+    var onHideRequest: (() -> Void)?
     let view: WKWebView
     let recorder = AudioRecorder()
     var isRecording = false
     var currentStreamSession: URLSession?
     var currentStreamID: UUID?
-    var storedScreenshot: String? = nil
+    private var chatGeneration = UUID()
+    private var attachmentStore = ChatAttachmentStore()
+    private let attachmentQueue = DispatchQueue(label: "Ghostbar.attachments", qos: .userInitiated)
+    private var attachmentImporting = false
+    private var legacyScreenshotID: String?
+    private var modelLoadID = UUID()
+    private var modelLoadTask: URLSessionDataTask?
+    private var availableModels = Set<String>()
+    private let uiDefaults: UserDefaults
+    private var accessibilityObserver: NSObjectProtocol?
+    private var uiReady = false
+    var onSystemAccessibilityChange: ((Bool) -> Void)?
 
-    init(frame: NSRect = .zero) {
+    init(frame: NSRect = .zero, defaults: UserDefaults = .standard) {
+        uiDefaults = defaults
         let config = WKWebViewConfiguration()
         let cc = WKUserContentController()
         config.userContentController = cc
-        view = WKWebView(frame: frame, configuration: config)
+        view = AttachmentWebView(frame: frame, configuration: config)
         view.setValue(false, forKey: "drawsBackground")
         super.init()
-        for name in ["sendMessage","loadModels","startRecording","stopRecording","stopStream","checkWhisper","closeWindow","captureScreen","clearScreenshot","initModel","openSettings","openSource","openCaptureSettings","setAlwaysOnTop"] {
+        (view as? AttachmentWebView)?.importPasteboard = { [weak self] pasteboard in self?.pasteAttachments(pasteboard) ?? false }
+        // WebKit's private content view can consume context-menu paste/drop before the NSView responder.
+        // This fallback only signals native pasteboards; JS never reads file contents.
+        cc.addUserScript(WKUserScript(source: """
+        document.addEventListener('paste', function(event) {
+          if (!event.clipboardData || !Array.from(event.clipboardData.types).includes('Files')) return;
+          event.preventDefault(); event.stopImmediatePropagation();
+          window.webkit.messageHandlers.pasteAttachments.postMessage({});
+        }, true);
+        document.addEventListener('dragover', function(event) {
+          if (event.dataTransfer && Array.from(event.dataTransfer.types).includes('Files')) event.preventDefault();
+        }, true);
+        document.addEventListener('drop', function(event) {
+          if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes('Files')) return;
+          event.preventDefault(); event.stopImmediatePropagation();
+          window.webkit.messageHandlers.dropAttachments.postMessage({});
+        }, true);
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        for name in ["sendMessage","loadModels","startRecording","stopRecording","stopStream","clearChat","checkWhisper","closeWindow","captureScreen","quickCapture","clearScreenshot","initModel","openSettings","openSource","openCaptureSettings","setAlwaysOnTop","saveModel","pickAttachments","pasteAttachments","dropAttachments","removeAttachment","copyText","saveUISettings","dragWindow","previewAttachment"] {
             cc.add(self, name: name)
         }
+        accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.sendSystemAccessibility() }
         loadHTML()
-        sendSavedModel()
+    }
+
+    deinit {
+        if let accessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver) }
     }
 
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame else { return }
         switch message.name {
         case "sendMessage":
+            guard !attachmentImporting else { failStream("Wait for attachment import to finish before sending."); return }
             guard let body = message.body as? [String: Any],
-                  let messages = body["messages"] as? [[String: Any]],
-                  let model = body["model"] as? String else { return }
-            let useScreenshot = (body["screenshot"] as? NSNumber)?.boolValue == true
-            let img = useScreenshot ? storedScreenshot : nil
+                  var messages = body["messages"] as? [[String: Any]],
+                  let model = body["model"] as? String,
+                  body["webSearch"] == nil || body["webSearch"] is Bool else { failStream("Invalid chat request."); return }
+            if body["screenshot"] as? Bool == true, let index = messages.indices.last,
+               messages[index]["attachments"] == nil {
+                guard let id = legacyScreenshotID else { failStream("The screenshot is missing. Capture it again."); return }
+                messages[index]["attachments"] = [id]
+            }
             let webSearch = body["webSearch"] as? Bool ?? false
-            streamResponse(messages: messages, model: model, image: img, webSearch: webSearch)
+            streamResponse(messages: messages, model: model, webSearch: webSearch)
+        case "pickAttachments": pickAttachments()
+        case "pasteAttachments": _ = pasteAttachments(.general)
+        case "dropAttachments":
+            if !pasteAttachments(NSPasteboard(name: .drag)) { attachmentError("The dropped files are no longer available. Try the Attach Files picker.") }
+        case "copyText":
+            var copied = false
+            if let text = message.body as? String, text.utf8.count <= 8 * 1024 * 1024 {
+                NSPasteboard.general.clearContents()
+                copied = NSPasteboard.general.setString(text, forType: .string)
+            }
+            view.evaluateJavaScript("window.onCopyResult?.(\(copied))", completionHandler: nil)
+        case "removeAttachment":
+            do {
+                guard let id = message.body as? String else { throw AttachmentError("Invalid attachment ID.") }
+                try attachmentStore.removePending(id)
+            } catch { attachmentError(error.localizedDescription) }
+        case "previewAttachment":
+            guard let id = message.body as? String else { attachmentError("Invalid attachment ID."); return }
+            previewAttachment(id)
+        case "dragWindow":
+            (view.window as? MovableWindow)?.dragFromHeader()
+        case "saveUISettings":
+            guard let settings = ChatUISettings(message: message.body) else { return }
+            settings.save(to: uiDefaults)
+            applyUIAppearance()
+            sendUISettings()
         case "openSource":
             guard let raw = message.body as? String, let url = URL(string: raw),
                   let host = url.host, !host.isEmpty,
                   ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return }
             NSWorkspace.shared.open(url)
         case "captureScreen":
-            guard CGPreflightScreenCaptureAccess() else {
-                CGRequestScreenCaptureAccess()
-                view.evaluateJavaScript("onScreenshotError(true)", completionHandler: nil)
-                return
-            }
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                guard let self = self else { return }
-                if let b64 = captureScreenBase64() {
-                    self.storedScreenshot = b64
-                    DispatchQueue.main.async { self.view.evaluateJavaScript("onScreenshotCaptured()", completionHandler: nil) }
-                } else {
-                    DispatchQueue.main.async { self.view.evaluateJavaScript("onScreenshotError()", completionHandler: nil) }
-                }
-            }
+            captureScreenshot()
+        case "quickCapture":
+            quickCapture(message.body)
         case "openCaptureSettings":
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                 NSWorkspace.shared.open(url)
             }
         case "clearScreenshot":
-            storedScreenshot = nil
+            if let id = legacyScreenshotID { try? attachmentStore.removePending(id) }
+            legacyScreenshotID = nil
         case "initModel":
+            uiReady = true
+            sendUISettings()
+            sendSystemAccessibility()
             sendSavedModel()
             sendAlwaysOnTop()
             sendShortcut()
             sendCaptureShortcut()
             sendScreenshotPrompt()
         case "loadModels":   fetchModels()
+        case "saveModel":
+            guard let model = message.body as? String, availableModels.contains(model) else { return }
+            UserDefaults.standard.set(model, forKey: "selectedModel")
         case "checkWhisper": checkWhisperInstall()
         case "startRecording":
             guard !isRecording else { return }
             requestMicAndRecord()
         case "closeWindow":
-            DispatchQueue.main.async { self.view.window?.orderOut(nil) }
+            DispatchQueue.main.async {
+                if let hide = self.onHideRequest { hide() }
+                else { self.view.window?.orderOut(nil) }
+            }
         case "openSettings":
             DispatchQueue.main.async {
                 (NSApp.delegate as? AppDelegate)?.configureBackend()
@@ -83,22 +263,24 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
             currentStreamID = nil
             currentStreamSession?.invalidateAndCancel()
             currentStreamSession = nil
+        case "clearChat": clearChat()
         case "stopRecording":
             guard isRecording else { return }
             isRecording = false
+            let generation = chatGeneration
             recorder.onDone = { [weak self] url in
-                guard let self = self, let url = url else {
-                    DispatchQueue.main.async { self?.view.evaluateJavaScript("onTranscription(null)", completionHandler: nil) }
-                    return
-                }
-                DispatchQueue.main.async { self.view.evaluateJavaScript("onTranscribing()", completionHandler: nil) }
-                transcribe(audioURL: url) { [weak self] text in
-                    DispatchQueue.main.async {
-                        if let t = text {
-                            let esc = t.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
-                            self?.view.evaluateJavaScript("onTranscription('\(esc)')", completionHandler: nil)
-                        } else {
-                            self?.view.evaluateJavaScript("onTranscription(null)", completionHandler: nil)
+                DispatchQueue.main.async {
+                    guard let self, self.chatGeneration == generation else { return }
+                    guard let url else {
+                        self.view.evaluateJavaScript("onTranscription(null)", completionHandler: nil)
+                        return
+                    }
+                    self.view.evaluateJavaScript("onTranscribing()", completionHandler: nil)
+                    transcribe(audioURL: url) { [weak self] text in
+                        DispatchQueue.main.async {
+                            guard let self, self.chatGeneration == generation else { return }
+                            let value = text.map { jsonString([$0]) + "[0]" } ?? "null"
+                            self.view.evaluateJavaScript("onTranscription(\(value))", completionHandler: nil)
                         }
                     }
                 }
@@ -108,15 +290,241 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         }
     }
 
+    func clearChat() {
+        chatGeneration = UUID()
+        currentStreamID = nil
+        currentStreamSession?.invalidateAndCancel()
+        currentStreamSession = nil
+        attachmentStore = ChatAttachmentStore()
+        legacyScreenshotID = nil
+        finishAttachmentImport()
+        recorder.onDone = nil
+        if isRecording { recorder.stop() }
+        isRecording = false
+    }
+
+    private func attachmentError(_ message: String) {
+        view.evaluateJavaScript("window.onAttachmentError?.(\(jsonString([message]))[0])", completionHandler: nil)
+    }
+
+    private func quickCaptureError(_ message: String, requestID: String, permissionRequired: Bool = false) {
+        let arguments = jsonString([message, String(decoding: requestID.utf16.prefix(80), as: UTF16.self)])
+        view.evaluateJavaScript("window.onQuickCaptureError?.(\(arguments)[0],\(arguments)[1],\(permissionRequired))", completionHandler: nil)
+    }
+
+    func quickCapture(_ body: Any) {
+        let requestID = (body as? [String: Any])?["requestID"] as? String ?? ""
+        guard !requestID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, requestID.utf16.count <= 80 else {
+            quickCaptureError("Quickcapture requires a request ID of 1–80 characters.", requestID: requestID)
+            return
+        }
+        captureScreenshot(quickCaptureID: requestID)
+    }
+
+    func captureScreenshot(quickCaptureID: String? = nil,
+                           preflight: () -> Bool = { CGPreflightScreenCaptureAccess() },
+                           requestPermission: () -> Void = { CGRequestScreenCaptureAccess() },
+                           capture: @escaping () -> String? = { captureScreenBase64() }) {
+        guard !attachmentImporting else {
+            if let quickCaptureID { quickCaptureError("Wait for the current attachment import.", requestID: quickCaptureID) }
+            else { attachmentError("Wait for the current attachment import.") }
+            return
+        }
+        guard preflight() else {
+            requestPermission()
+            if let quickCaptureID {
+                quickCaptureError("Enable Screen Recording permission for Ghostbar, then try Quickcapture again.",
+                                  requestID: quickCaptureID, permissionRequired: true)
+            } else { view.evaluateJavaScript("onScreenshotError(true)", completionHandler: nil) }
+            return
+        }
+        importAttachments(capture: true, quickCaptureID: quickCaptureID) { byteBudget, _ in
+            guard let base64 = capture() else {
+                throw AttachmentError("Screen capture failed. Check Screen Recording permission and try again.")
+            }
+            guard base64.utf8.count <= min(byteBudget, AttachmentLimits.fileBytes) * 4 / 3 + 4,
+                  let bytes = Data(base64Encoded: base64), bytes.count <= byteBudget else {
+                throw AttachmentError("The screenshot exceeds the remaining attachment allowance (32 MiB per file / 128 MiB per chat).")
+            }
+            return [try AttachmentImporter.decode(bytes, name: "Screenshot.png")]
+        }
+    }
+
+    func previewAttachment(_ id: String) {
+        guard UUID(uuidString: id) != nil, let attachment = attachmentStore.attachments[id] else {
+            attachmentError("This attachment is missing. Attach it again to preview it.")
+            return
+        }
+        guard attachment.kind == .image, !attachment.bytes.isEmpty,
+              attachment.bytes.count <= AttachmentLimits.fileBytes else {
+            attachmentError("Full preview is available for images up to 32 MiB.")
+            return
+        }
+        // ponytail: imported image bytes are already normalized PNG, bounded to 2048 px.
+        let generation = chatGeneration
+        attachmentQueue.async { [weak self] in
+            let values: [String: String] = ["id": id, "name": attachment.name, "kind": "image",
+                                          "dataURL": "data:image/png;base64," + attachment.bytes.base64EncodedString()]
+            guard let bytes = try? JSONSerialization.data(withJSONObject: values) else { return }
+            let json = String(decoding: bytes, as: UTF8.self)
+            DispatchQueue.main.async {
+                guard let self, self.chatGeneration == generation, self.attachmentStore.attachments[id] != nil else { return }
+                self.view.evaluateJavaScript("window.onAttachmentPreview?.(\(json))", completionHandler: nil)
+            }
+        }
+    }
+
+    private func beginAttachmentImport() {
+        guard !attachmentImporting else { return }
+        attachmentImporting = true
+        view.evaluateJavaScript("window.setAttachmentImporting?.(true)", completionHandler: nil)
+    }
+
+    private func finishAttachmentImport() {
+        attachmentImporting = false
+        view.evaluateJavaScript("window.setAttachmentImporting?.(false)", completionHandler: nil)
+    }
+
+    func importAttachments(capture: Bool = false, quickCaptureID: String? = nil, work: @escaping (Int, Int) throws -> [ChatAttachment]) {
+        beginAttachmentImport()
+        let generation = chatGeneration
+        let byteBudget = attachmentStore.remainingBytes
+        let countBudget = attachmentStore.remainingCount
+        attachmentQueue.async { [weak self] in
+            let result = Result {
+                guard byteBudget > 0, countBudget > 0 else { throw AttachmentError("This chat reached its 128 MiB / 256 attachment limit.") }
+                return try autoreleasepool {
+                    let attachments = try work(byteBudget, countBudget)
+                    if capture || quickCaptureID != nil {
+                        guard attachments.count == 1, let image = attachments.first,
+                              image.kind == .image, UUID(uuidString: image.id) != nil,
+                              image.size > 0, image.size <= AttachmentLimits.fileBytes,
+                              !image.bytes.isEmpty, image.bytes.count <= AttachmentLimits.fileBytes else {
+                            throw AttachmentError("Screen capture must produce exactly one valid image.")
+                        }
+                        // Reuse the decoder to reject corrupt or non-image capture results before storing them.
+                        guard try AttachmentImporter.decode(image.bytes, name: "Screenshot.png").kind == .image else {
+                            throw AttachmentError("Screen capture must produce exactly one valid image.")
+                        }
+                    }
+                    return attachments
+                }
+            }
+            DispatchQueue.main.async {
+                // Check before finishing too: an old result must not unlock a new import.
+                guard let self, self.chatGeneration == generation else { return }
+                defer { self.finishAttachmentImport() }
+                do {
+                    let attachments = try result.get()
+                    try self.attachmentStore.insert(attachments)
+                    if capture && quickCaptureID == nil { self.legacyScreenshotID = attachments.first?.id }
+                    // Quickcapture transfers IDs and descriptive fields only, never image/thumbnail base64.
+                    let values = attachments.map { attachment -> [String: Any] in
+                        var metadata = attachment.metadata
+                        if quickCaptureID != nil { metadata.removeValue(forKey: "preview") }
+                        return metadata
+                    }
+                    let metadata = String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
+                    if let quickCaptureID {
+                        self.view.evaluateJavaScript("window.onQuickCaptureReady?.(\(metadata),\(jsonString([quickCaptureID]))[0])", completionHandler: nil)
+                        return
+                    }
+                    let fallback = capture ? "else { window.onScreenshotCaptured?.(); }" : ""
+                    self.view.evaluateJavaScript("if (typeof window.receiveAttachments === 'function') { window.receiveAttachments(\(metadata)); } \(fallback)", completionHandler: nil)
+                } catch {
+                    if let quickCaptureID { self.quickCaptureError(error.localizedDescription, requestID: quickCaptureID) }
+                    else {
+                        self.attachmentError(error.localizedDescription)
+                        if capture { self.view.evaluateJavaScript("window.onScreenshotError?.()", completionHandler: nil) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func pickAttachments() {
+        guard !attachmentImporting else { attachmentError("Wait for the current attachment import."); return }
+        let panel = NSOpenPanel()
+        panel.title = "Attach Files"
+        panel.prompt = "Attach"
+        panel.allowsMultipleSelection = true
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.resolvesAliases = false
+        beginAttachmentImport()
+        let generation = chatGeneration
+        let completed: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self, self.chatGeneration == generation else { return }
+            guard response == .OK else { self.finishAttachmentImport(); return }
+            let urls = panel.urls
+            self.importAttachments { try AttachmentImporter.importFiles(urls, byteBudget: $0, countBudget: $1) }
+        }
+        if let window = view.window { panel.beginSheetModal(for: window, completionHandler: completed) }
+        else { panel.begin(completionHandler: completed) }
+    }
+
+    @discardableResult
+    private func pasteAttachments(_ pasteboard: NSPasteboard) -> Bool {
+        guard pasteboard.availableType(from: [.fileURL, .png, .tiff]) != nil else { return false }
+        guard !attachmentImporting else { attachmentError("Wait for the current attachment import."); return true }
+        let items = pasteboard.pasteboardItems ?? []
+        guard items.count <= AttachmentLimits.batchCount else { attachmentError("Paste at most 16 files at a time."); return true }
+        if pasteboard.availableType(from: [.fileURL]) != nil {
+            guard let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty else {
+                attachmentError("The clipboard's file URLs could not be read."); return true
+            }
+            importAttachments { try AttachmentImporter.importFiles(urls, byteBudget: $0, countBudget: $1) }
+        } else {
+            // NSPasteboard has no byte-length API: request its data once, bound it before decoding.
+            var images: [(Data, String)] = []
+            var bytes = 0
+            for item in items {
+                guard let type = item.availableType(from: [.png, .tiff]), let data = item.data(forType: type) else {
+                    attachmentError("A clipboard image could not be read."); return true
+                }
+                bytes += data.count
+                guard data.count <= AttachmentLimits.fileBytes, bytes <= AttachmentLimits.batchBytes else {
+                    attachmentError("Clipboard images must be at most 32 MiB each and 64 MiB per paste."); return true
+                }
+                images.append((data, "Pasted image \(images.count + 1).\(type == .png ? "png" : "tiff")"))
+            }
+            guard !images.isEmpty else { attachmentError("No clipboard image was available."); return true }
+            importAttachments { byteBudget, countBudget in
+                guard bytes <= byteBudget, images.count <= countBudget else {
+                    throw AttachmentError("Clipboard images exceed this chat's remaining attachment allowance.")
+                }
+                var converted = 0
+                return try images.map {
+                    let attachment = try AttachmentImporter.decode($0.0, name: $0.1)
+                    converted += attachment.retainedBytes
+                    guard converted <= min(byteBudget, AttachmentLimits.batchBytes) else {
+                        throw AttachmentError("Converted clipboard images exceed the batch or session limit.")
+                    }
+                    return attachment
+                }
+            }
+        }
+        return true
+    }
+
+    private func failStream(_ message: String) {
+        currentStreamID = nil
+        currentStreamSession?.invalidateAndCancel()
+        currentStreamSession = nil
+        view.evaluateJavaScript("appendToken(\(jsonString([message]))[0]);endStream(true)", completionHandler: nil)
+    }
+
     func requestMicAndRecord() {
+        let generation = chatGeneration
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: startRecording()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
-                if granted { DispatchQueue.main.async { self?.startRecording() } }
-                else { DispatchQueue.main.async {
-                    self?.view.evaluateJavaScript("onMicError('Microphone permission denied.')", completionHandler: nil)
-                }}
+                DispatchQueue.main.async {
+                    guard let self, self.chatGeneration == generation else { return }
+                    if granted { self.startRecording() }
+                    else { self.view.evaluateJavaScript("onMicError('Microphone permission denied.')", completionHandler: nil) }
+                }
             }
         default:
             view.evaluateJavaScript("onMicError('Microphone denied. Enable in System Settings > Privacy > Microphone.')", completionHandler: nil)
@@ -124,6 +532,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
     }
 
     func startRecording() {
+        guard !isRecording else { return }
         isRecording = true
         recorder.start()
         view.evaluateJavaScript("onRecordingStarted()", completionHandler: nil)
@@ -137,13 +546,34 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
 
     func sendSavedModel() {
         if let saved = UserDefaults.standard.string(forKey: "selectedModel") {
-            view.evaluateJavaScript("setSavedModel('\(saved)')", completionHandler: nil)
+            view.evaluateJavaScript("setSavedModel(\(jsonString([saved]))[0])", completionHandler: nil)
         }
     }
 
     func sendAlwaysOnTop() {
-        let enabled = UserDefaults.standard.object(forKey: "alwaysOnTop") as? Bool ?? true
+        let enabled = uiDefaults.object(forKey: "alwaysOnTop") as? Bool ?? true
         view.evaluateJavaScript("setAlwaysOnTopState(\(enabled))", completionHandler: nil)
+    }
+
+    func sendUISettings() {
+        guard uiReady else { return }
+        view.evaluateJavaScript("window.setUISettings?.(\(ChatUISettings(defaults: uiDefaults).json))", completionHandler: nil)
+    }
+
+    func applyUIAppearance() {
+        view.window?.appearance = ChatUISettings(defaults: uiDefaults).nativeAppearance
+    }
+
+    func sendSystemAccessibility() {
+        let workspace = NSWorkspace.shared
+        let reducedTransparency = workspace.accessibilityDisplayShouldReduceTransparency
+        onSystemAccessibilityChange?(reducedTransparency)
+        guard uiReady else { return }
+        let values = ["reducedTransparency": reducedTransparency,
+                      "increasedContrast": workspace.accessibilityDisplayShouldIncreaseContrast,
+                      "reducedMotion": workspace.accessibilityDisplayShouldReduceMotion]
+        guard let bytes = try? JSONSerialization.data(withJSONObject: values) else { return }
+        view.evaluateJavaScript("window.setSystemAccessibility?.(\(String(decoding: bytes, as: UTF8.self)))", completionHandler: nil)
     }
 
     func sendShortcut() {
@@ -159,181 +589,106 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         if prompt.isEmpty {
             view.evaluateJavaScript("setScreenshotPrompt(null)", completionHandler: nil)
         } else {
-            let esc = prompt
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "'", with: "\\'")
-            view.evaluateJavaScript("setScreenshotPrompt('\(esc)')", completionHandler: nil)
+            view.evaluateJavaScript("setScreenshotPrompt(\(jsonString([prompt]))[0])", completionHandler: nil)
         }
     }
 
     func fetchModels() {
         let cfg = BackendConfig.current
+        modelLoadTask?.cancel()
+        let loadID = UUID()
+        modelLoadID = loadID
         view.evaluateJavaScript("setWebSearchAvailable(\(cfg.type == .openai))", completionHandler: nil)
-        switch cfg.type {
-        case .ollama:      fetchOllamaModels(cfg: cfg)
-        case .openai:      fetchOpenAIModels(cfg: cfg)
-        case .anthropic:   fetchAnthropicModels(cfg: cfg)
-        case .openrouter:  fetchOpenAIModels(cfg: cfg)
+        view.evaluateJavaScript("modelsLoading()", completionHandler: nil)
+        let isOllama = cfg.type == .ollama
+        let badge = isOllama ? "ollama" : "openai"
+        let base = cfg.url.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: base + (isOllama ? "/api/tags" : "/models")),
+              url.host != nil, ["https", "http"].contains(url.scheme ?? "") else {
+            receiveModelList([], badge: badge, loadID: loadID, error: "Invalid provider URL. Check Settings.")
+            return
         }
-    }
-
-    func fetchOllamaModels(cfg: BackendConfig) {
-        guard let url = URL(string: "\(cfg.url)/api/tags") else { return }
-        URLSession.shared.dataTask(with: url) { data, _, _ in
-            guard let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let models = json["models"] as? [[String: Any]] else { return }
-            let names = models.compactMap { $0["name"] as? String }
-            DispatchQueue.main.async {
-                self.view.evaluateJavaScript("receiveModels(\(jsonString(names)),'ollama')", completionHandler: nil)
-            }
-        }.resume()
-    }
-
-    func fetchAnthropicModels(cfg: BackendConfig) {
-        let base = cfg.url.isEmpty ? "https://api.anthropic.com/v1" : cfg.url
-        guard let url = URL(string: "\(base)/models") else { return }
-        var req = URLRequest(url: url)
-        req.setValue(cfg.apiKey, forHTTPHeaderField: "x-api-key")
-        req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            guard let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let models = json["data"] as? [[String: Any]] else { return }
-            let names = models.compactMap { $0["id"] as? String }.sorted()
-            DispatchQueue.main.async {
-                self.view.evaluateJavaScript("receiveModels(\(jsonString(names)),'openai')", completionHandler: nil)
-            }
-        }.resume()
-    }
-
-    func fetchOpenAIModels(cfg: BackendConfig) {
-        guard let url = URL(string: "\(cfg.url)/models") else { return }
-        var req = URLRequest(url: url)
-        if !cfg.apiKey.isEmpty { req.setValue("Bearer \(cfg.apiKey)", forHTTPHeaderField: "Authorization") }
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            guard let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let models = json["data"] as? [[String: Any]] else { return }
-            let names = models.compactMap { $0["id"] as? String }.sorted()
-            DispatchQueue.main.async {
-                self.view.evaluateJavaScript("receiveModels(\(jsonString(names)),'openai')", completionHandler: nil)
-            }
-        }.resume()
-    }
-
-    func streamResponse(messages: [[String: Any]], model: String, image: String? = nil, webSearch: Bool = false) {
-        let cfg = BackendConfig.current
-        var msgs = messages
-        if let sp = UserDefaults.standard.string(forKey: "systemPrompt"), !sp.isEmpty {
-            msgs.insert(["role": "system", "content": sp], at: 0)
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        if cfg.type == .anthropic {
+            req.setValue(cfg.apiKey, forHTTPHeaderField: "x-api-key")
+            req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        } else if !cfg.apiKey.isEmpty {
+            req.setValue("Bearer \(cfg.apiKey)", forHTTPHeaderField: "Authorization")
         }
-        if webSearch {
-            guard cfg.type == .openai else {
-                view.evaluateJavaScript("appendToken('Web search requires an OpenAI or Azure Responses endpoint.');endStream(true)", completionHandler: nil)
+        modelLoadTask = URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+            guard let self else { return }
+            if let error {
+                self.receiveModelList([], badge: badge, loadID: loadID, error: "Could not load models: \(error.localizedDescription)")
                 return
             }
-            streamWebSearch(messages: msgs, model: model, cfg: cfg, image: image)
-            return
-        }
-        switch cfg.type {
-        case .ollama:     streamOllama(messages: msgs, model: model, cfg: cfg, image: image)
-        case .openai:     streamOpenAI(messages: msgs, model: model, cfg: cfg, image: image)
-        case .anthropic:  streamAnthropic(messages: msgs, model: model, cfg: cfg, image: image)
-        case .openrouter: streamOpenAI(messages: msgs, model: model, cfg: cfg, image: image)
-        }
-    }
-
-    func streamOllama(messages: [[String: Any]], model: String, cfg: BackendConfig, image: String? = nil) {
-        guard let url = URL(string: "\(cfg.url)/api/chat") else { return }
-        var msgs = messages
-        if let img = image, !msgs.isEmpty {
-            var last = msgs[msgs.count - 1]
-            last["images"] = [img]
-            msgs[msgs.count - 1] = last
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model, "messages": msgs, "stream": true])
-        startStream(req: req, parser: OllamaStreamParser())
-    }
-
-    func streamOpenAI(messages: [[String: Any]], model: String, cfg: BackendConfig, image: String? = nil) {
-        guard let url = URL(string: "\(cfg.url)/chat/completions") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !cfg.apiKey.isEmpty { req.setValue("Bearer \(cfg.apiKey)", forHTTPHeaderField: "Authorization") }
-        var msgs = messages
-        if let img = image, !msgs.isEmpty {
-            var last = msgs[msgs.count - 1]
-            if let text = last["content"] as? String {
-                last["content"] = [
-                    ["type": "text", "text": text],
-                    ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(img)"]]
-                ]
-                msgs[msgs.count - 1] = last
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else {
+                self.receiveModelList([], badge: badge, loadID: loadID, error: "Could not load models (HTTP \(status)). Check Settings.")
+                return
             }
-        }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model, "stream": true, "messages": msgs])
-        startStream(req: req, parser: OpenAIStreamParser())
-    }
-
-    func streamAnthropic(messages: [[String: Any]], model: String, cfg: BackendConfig, image: String? = nil) {
-        let base = cfg.url.isEmpty ? "https://api.anthropic.com/v1" : cfg.url
-        guard let url = URL(string: "\(base)/messages") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(cfg.apiKey, forHTTPHeaderField: "x-api-key")
-        req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-
-        var userMsgs = messages.filter { ($0["role"] as? String) != "system" }
-        let systemText = messages.first(where: { ($0["role"] as? String) == "system" })?["content"] as? String
-
-        if let img = image, !userMsgs.isEmpty {
-            var last = userMsgs[userMsgs.count - 1]
-            if let text = last["content"] as? String {
-                last["content"] = [
-                    ["type": "text", "text": text],
-                    ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": img]]
-                ]
-                userMsgs[userMsgs.count - 1] = last
+            guard let data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let models = json[isOllama ? "models" : "data"] as? [[String: Any]] else {
+                self.receiveModelList([], badge: badge, loadID: loadID, error: "Provider returned an invalid model list.")
+                return
             }
+            let names = Set(models.compactMap { $0[isOllama ? "name" : "id"] as? String }
+                .filter { !$0.isEmpty && $0.utf8.count <= 1024 }).sorted()
+            self.receiveModelList(names, badge: badge, loadID: loadID)
         }
-
-        var body: [String: Any] = ["model": model, "max_tokens": 8096, "stream": true, "messages": userMsgs]
-        if let sys = systemText, !sys.isEmpty { body["system"] = sys }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        startStream(req: req, parser: AnthropicStreamParser())
+        modelLoadTask?.resume()
     }
 
-    func streamWebSearch(messages: [[String: Any]], model: String, cfg: BackendConfig, image: String?) {
-        let base = cfg.url.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(base)/responses"), url.host != nil,
-              ["http", "https"].contains(url.scheme ?? "") else {
-            view.evaluateJavaScript("appendToken('Invalid Responses endpoint URL.');endStream(true)", completionHandler: nil)
-            return
+    private func receiveModelList(_ names: [String], badge: String, loadID: UUID, error: String = "") {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.modelLoadID == loadID else { return }
+            self.availableModels = Set(names)
+            let saved = UserDefaults.standard.string(forKey: "selectedModel") ?? ""
+            self.view.evaluateJavaScript("receiveModels(\(jsonString(names)),\(jsonString([badge]))[0],\(jsonString([saved]))[0],\(jsonString([error]))[0])", completionHandler: nil)
         }
-        var input = messages
-        if let image, let last = input.indices.last, let text = input[last]["content"] as? String {
-            input[last]["content"] = [
-                ["type": "input_text", "text": text],
-                ["type": "input_image", "image_url": "data:image/png;base64,\(image)"]
-            ]
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        if !cfg.apiKey.isEmpty { req.setValue("Bearer \(cfg.apiKey)", forHTTPHeaderField: "Authorization") }
-        // ponytail: reuse the provider's hosted search; no proxy or second API key.
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "model": model, "input": input, "stream": true, "store": false,
-            "tools": [["type": "web_search"]], "tool_choice": "required"
-        ])
-        startStream(req: req, parser: ResponsesStreamParser())
+    }
+
+    func streamResponse(messages: [[String: Any]], model: String, webSearch: Bool = false) {
+        guard !attachmentImporting else { failStream("Wait for attachment import to finish before sending."); return }
+        do {
+            let cfg = BackendConfig.current
+            var raw = messages
+            if let prompt = UserDefaults.standard.string(forKey: "systemPrompt"), !prompt.isEmpty {
+                raw.insert(["role": "system", "content": prompt], at: 0)
+            }
+            let parsed = try AttachmentMessage.parse(raw)
+            // Pin before provider validation too: a rejected request may be retried with another provider.
+            attachmentStore.retainHistory(parsed)
+            let provider: AttachmentProvider
+            let path: String
+            let parser: StreamParser
+            if webSearch {
+                guard cfg.type == .openai else { throw AttachmentError("Web search requires an OpenAI or Azure Responses endpoint.") }
+                provider = .responses; path = "/responses"; parser = ResponsesStreamParser()
+            } else {
+                switch cfg.type {
+                case .ollama: provider = .ollama; path = "/api/chat"; parser = OllamaStreamParser()
+                case .anthropic: provider = .anthropic; path = "/messages"; parser = AnthropicStreamParser()
+                case .openai: provider = .openAI; path = "/chat/completions"; parser = OpenAIStreamParser()
+                case .openrouter: provider = .openRouter; path = "/chat/completions"; parser = OpenAIStreamParser()
+                }
+            }
+            let base = (cfg.type == .anthropic && cfg.url.isEmpty ? "https://api.anthropic.com/v1" : cfg.url)
+                .trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard let url = URL(string: base + path), let host = url.host, !host.isEmpty,
+                  ["http", "https"].contains(url.scheme ?? "") else { throw AttachmentError("Invalid provider endpoint URL. Check Settings.") }
+            let body = try AttachmentPayload.build(messages: parsed, model: model, provider: provider, store: attachmentStore.attachments)
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if webSearch { request.setValue("text/event-stream", forHTTPHeaderField: "Accept") }
+            if cfg.type == .anthropic {
+                request.setValue(cfg.apiKey, forHTTPHeaderField: "x-api-key")
+                request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            } else if cfg.type != .ollama, !cfg.apiKey.isEmpty { request.setValue("Bearer \(cfg.apiKey)", forHTTPHeaderField: "Authorization") }
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            startStream(req: request, parser: parser)
+        } catch { failStream(error.localizedDescription) }
     }
 
     func startStream(req: URLRequest, parser: StreamParser) {

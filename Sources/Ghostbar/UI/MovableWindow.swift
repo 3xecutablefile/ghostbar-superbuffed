@@ -4,23 +4,26 @@ class MovableWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    private var dragging = false
-    private let headerHeight: CGFloat = 38
+    private var lastMouseDown: NSEvent?
 
     override func sendEvent(_ event: NSEvent) {
-        let h = contentView?.frame.height ?? frame.height
-        let inHeader = event.locationInWindow.y >= h - headerHeight
         switch event.type {
         case .leftMouseDown:
-            dragging = inHeader
+            // Capture before WebKit handles the event and posts its asynchronous drag request.
+            lastMouseDown = event
         case .leftMouseUp:
-            dragging = false
-        case .leftMouseDragged where dragging:
-            let o = frame.origin
-            setFrameOrigin(NSPoint(x: o.x + event.deltaX, y: o.y - event.deltaY))
-            return
+            lastMouseDown = nil
         default: break
         }
         super.sendEvent(event)
+    }
+
+    func dragFromHeader() {
+        guard let event = lastMouseDown,
+              event.windowNumber == windowNumber,
+              NSEvent.pressedMouseButtons & 1 != 0 else { return }
+        lastMouseDown = nil
+        // The page opts in only for blank header space; no synthetic events or JS coordinates.
+        performDrag(with: event)
     }
 }

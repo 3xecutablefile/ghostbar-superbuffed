@@ -8,6 +8,7 @@ let package = Package(
         .executableTarget(
             name: "Ghostbar",
             path: "Sources/Ghostbar",
+            resources: [.copy("Resources/WebAssets")],
             linkerSettings: [.linkedFramework("Carbon")]
         )
     ]
