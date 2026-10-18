@@ -18,11 +18,14 @@ class ChatWindow: NSObject, NSWindowDelegate {
     static let defaultSize = NSSize(width: 800, height: 720)
     static let minimumSize = NSSize(width: 420, height: 420)
     static let cornerRadius: CGFloat = 24
+    static let pinnedLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 100)
+    static let settingsLevel = NSWindow.Level(rawValue: pinnedLevel.rawValue + 1)
     let window: MovableWindow
     let webView: WKWebViewWrapper
     private let defaults: UserDefaults
     private var reducedTransparency: Bool?
     private var visibilityGeneration = UUID()
+    private var statusMenuIsOpen = false
     private(set) var isHiding = false
 
     override convenience init() { self.init(defaults: .standard) }
@@ -41,10 +44,14 @@ class ChatWindow: NSObject, NSWindowDelegate {
         window.title = ""
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.standardWindowButton(.closeButton)?.isHidden    = true
+        window.standardWindowButton(.closeButton)?.isHidden = false
+        window.standardWindowButton(.closeButton)?.toolTip = "Hide Ghostbar (⌘W or Escape)"
+        window.standardWindowButton(.closeButton)?.setAccessibilityLabel("Hide Ghostbar")
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden     = true
-        window.level = (defaults.object(forKey: "alwaysOnTop") as? Bool ?? true) ? .floating : .normal
+        let pinned = defaults.object(forKey: "alwaysOnTop") as? Bool ?? true
+        window.level = pinned ? Self.pinnedLevel : .normal
+        window.canHide = !pinned
         window.hidesOnDeactivate = false
         window.becomesKeyOnlyIfNeeded = false // An explicit click can focus the web input.
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -71,6 +78,8 @@ class ChatWindow: NSObject, NSWindowDelegate {
     }
 
     func showWithoutActivating() {
+        resetShortcutArming()
+        applyWindowLevel()
         visibilityGeneration = UUID()
         isHiding = false
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -86,6 +95,7 @@ class ChatWindow: NSObject, NSWindowDelegate {
     }
 
     func hideWithoutActivating() {
+        resetShortcutArming()
         guard window.isVisible, !isHiding else { return }
         isHiding = true
         let generation = UUID()
@@ -103,14 +113,46 @@ class ChatWindow: NSObject, NSWindowDelegate {
 
     func setAlwaysOnTop(_ enabled: Bool) {
         defaults.set(enabled, forKey: "alwaysOnTop")
-        window.level = enabled ? .floating : .normal
+        applyWindowLevel()
         if enabled && window.isVisible { window.orderFrontRegardless() }
         webView.sendAlwaysOnTop()
     }
 
+    func setStatusMenuTracking(_ isOpen: Bool) {
+        statusMenuIsOpen = isOpen
+        applyWindowLevel()
+    }
+
+    private func applyWindowLevel() {
+        let pinned = defaults.object(forKey: "alwaysOnTop") as? Bool ?? true
+        // Application hiding is independent of stacking and hidesOnDeactivate.
+        // Pinned chat survives Hide Others; our explicit orderOut paths still dismiss it.
+        window.canHide = !pinned
+        // Native status menus use level 101. Yield while tracking, then restore the pinned level.
+        let level = statusMenuIsOpen
+            ? NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1) : Self.pinnedLevel
+        window.level = pinned ? level : .normal
+    }
+
     func windowDidResize(_ notification: Notification) { saveFrame() }
     func windowDidMove(_ notification: Notification)   { saveFrame() }
+    func windowDidResignKey(_ notification: Notification) { resetShortcutArming() }
     func windowWillClose(_ notification: Notification) {}
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // Native dismissal must not wait for WebKit or an animation completion callback.
+        visibilityGeneration = UUID()
+        isHiding = false
+        window.orderOut(nil)
+        window.alphaValue = 1
+        resetShortcutArming()
+        return false // Retain the chat and draft for the next opening.
+    }
+
+    private func resetShortcutArming() {
+        // The global tap consumes the nonmodifier key that normally disarms the page's chords.
+        webView.view.evaluateJavaScript("window.resetShortcutArming?.()", completionHandler: nil)
+    }
 
     private func saveFrame() {
         defaults.set(NSStringFromRect(window.frame), forKey: "windowFrame")

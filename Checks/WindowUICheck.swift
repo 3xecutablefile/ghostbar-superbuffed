@@ -5,6 +5,26 @@ import WebKit
 import ImageIO
 import UniformTypeIdentifiers
 
+private final class MenuLevelFixture: NSObject, NSMenuDelegate {
+    var expectedParentLevel: () -> Int = { 0 }
+    var onOpen: ((NSMenu) -> Void)?
+    var onClose: ((NSMenu) -> Void)?
+    var checked = false
+
+    func menuWillOpen(_ menu: NSMenu) {
+        onOpen?(menu)
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), RunLoop.Mode.eventTracking.rawValue as CFString) {
+            let parentLevel = self.expectedParentLevel()
+            assert(NSApp.windows.contains { $0.isVisible && $0.level.rawValue > parentLevel },
+                   "Native menu did not appear above level \(parentLevel)")
+            self.checked = true
+            menu.cancelTracking()
+        }
+    }
+
+    func menuDidClose(_ menu: NSMenu) { onClose?(menu) }
+}
+
 private final class WindowFixture: WKWebViewWrapper {
     var initialized = false
 
@@ -33,6 +53,8 @@ private final class WindowFixture: WKWebViewWrapper {
         window.onAttachmentError = value => errors.push(value);
         window.receiveAttachments = value => imported.push(...value);
         window.setAttachmentImporting = value => window.importing = value;
+        window.shortcutResets = 0;
+        window.resetShortcutArming = () => shortcutResets++;
         window.webkit.messageHandlers.initModel.postMessage({});
         </script></body></html>
         """, baseURL: nil)
@@ -59,18 +81,32 @@ struct WindowUICheck {
         assert(chat.window.styleMask.contains(.nonactivatingPanel))
         assert(chat.window.canBecomeKey && !chat.window.canBecomeMain && !chat.window.hidesOnDeactivate)
         assert(!chat.window.isMovableByWindowBackground && !chat.window.becomesKeyOnlyIfNeeded)
+        assert(chat.window.standardWindowButton(.closeButton)?.isHidden == false)
         assert(chat.window.minSize == NSSize(width: 420, height: 420))
         let expectedFrame = ChatWindow.restoredFrame(nil, visibleFrames: NSScreen.screens.map(\.visibleFrame))
         assert(chat.window.frame.size == expectedFrame.size && abs(chat.window.frame.minX - expectedFrame.minX) <= 1
                && abs(chat.window.frame.minY - expectedFrame.minY) <= 1, "Frame \(chat.window.frame), expected \(expectedFrame)")
         assert(chat.window.collectionBehavior == [.canJoinAllSpaces, .fullScreenAuxiliary])
-        assert(chat.window.level == .floating && !chat.window.isOpaque && chat.window.backgroundColor == .clear)
+        assert(chat.window.level.rawValue == NSWindow.Level.screenSaver.rawValue + 100)
+        assert(!chat.window.canHide)
+        assert(!chat.window.isOpaque && chat.window.backgroundColor == .clear)
+        assert(ChatWindow.settingsLevel.rawValue > chat.window.level.rawValue)
         assert(fixture.view.value(forKey: "drawsBackground") as? Bool == false)
         assert(chat.window.appearance?.name == .darkAqua)
         chat.setAlwaysOnTop(false)
         assert(chat.window.level == .normal && !defaults.bool(forKey: "alwaysOnTop"))
+        assert(chat.window.canHide)
         chat.setAlwaysOnTop(true)
-        assert(chat.window.level == .floating && defaults.bool(forKey: "alwaysOnTop"))
+        assert(chat.window.level.rawValue == NSWindow.Level.screenSaver.rawValue + 100 && defaults.bool(forKey: "alwaysOnTop"))
+        chat.setStatusMenuTracking(true)
+        assert(chat.window.level.rawValue < NSWindow.Level.popUpMenu.rawValue && defaults.bool(forKey: "alwaysOnTop"))
+        chat.setAlwaysOnTop(false)
+        chat.setStatusMenuTracking(false)
+        assert(chat.window.level == .normal)
+        chat.setAlwaysOnTop(true)
+        chat.setStatusMenuTracking(true)
+        chat.setStatusMenuTracking(false)
+        assert(chat.window.level.rawValue == NSWindow.Level.screenSaver.rawValue + 100)
         chat.window.dragFromHeader() // No native mouse-down: a bridge request cannot invent a drag.
 
         fixture.loadFixture()
@@ -78,6 +114,9 @@ struct WindowUICheck {
         try await wait { try await fixture.view.evaluateJavaScript("settingsLog.length === 1 && accessibilityLog.length === 1") as? Bool == true }
         try await checkJS(fixture, "settingsLog.length === 1 && settingsLog[0].appearance === 'dark' && settingsLog[0].textScale === 1.25 && settingsLog[0].sendWithCommand === true")
         try await checkJS(fixture, "accessibilityLog.length === 1 && Object.keys(accessibilityLog[0]).sort().join(',') === 'increasedContrast,reducedMotion,reducedTransparency' && Object.values(accessibilityLog[0]).every(v => typeof v === 'boolean')")
+        chat.hideWithoutActivating()
+        chat.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: chat.window))
+        try await wait { try await fixture.view.evaluateJavaScript("shortcutResets === 2") as? Bool == true }
 
         for appearance in ["light", "system", "dark"] {
             let expectedCount = try await fixture.view.evaluateJavaScript("settingsLog.length") as! Int
@@ -117,8 +156,18 @@ struct WindowUICheck {
         let restoredFixture = WindowFixture(defaults: defaults)
         let restoredChat = ChatWindow(defaults: defaults, webView: restoredFixture)
         assert(restoredChat.window.frame == chat.window.frame && !restoredChat.window.isVisible)
+        assert(restoredChat.window.level == chat.window.level)
+        assert(!restoredChat.window.canHide)
         restoredFixture.view.configuration.userContentController.removeAllScriptMessageHandlers()
         restoredChat.window.close()
+        defaults.set(false, forKey: "alwaysOnTop")
+        let unpinnedFixture = WindowFixture(defaults: defaults)
+        let unpinnedChat = ChatWindow(defaults: defaults, webView: unpinnedFixture)
+        assert(unpinnedChat.window.level == .normal && !unpinnedChat.window.isVisible)
+        assert(unpinnedChat.window.canHide)
+        unpinnedFixture.view.configuration.userContentController.removeAllScriptMessageHandlers()
+        unpinnedChat.window.close()
+        defaults.set(true, forKey: "alwaysOnTop")
 
         let image = try imageFixture()
         fixture.importAttachments { _, _ in [image] }
@@ -149,10 +198,15 @@ struct WindowUICheck {
         await drain()
         assert(releasedFixture == nil)
         if CommandLine.arguments.contains("--window-motion") {
+            print("Checking native windows, modal Settings, menus, and attachment sheets.")
             let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
             chat.showWithoutActivating()
             try await Task.sleep(nanoseconds: 300_000_000)
             assert(chat.window.isVisible && abs(chat.window.alphaValue - 1) < 0.01 && !chat.window.isKeyWindow)
+            assert(chat.window.level.rawValue == NSWindow.Level.screenSaver.rawValue + 100)
+            let windowInfo = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(chat.window.windowNumber)) as? [[String: Any]]
+            assert(windowInfo?.first?[kCGWindowLayer as String] as? Int == ChatWindow.pinnedLevel.rawValue,
+                   "Window Server did not apply the requested overlay level")
             chat.hideWithoutActivating()
             try await Task.sleep(nanoseconds: 40_000_000)
             chat.showWithoutActivating()
@@ -163,6 +217,125 @@ struct WindowUICheck {
             assert(!chat.window.isVisible && !chat.isHiding && chat.window.alphaValue == 1)
             assert(NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost, "Window animation stole application focus")
             print("Native show/hide and rapid reopen animations passed without activating Ghostbar.")
+            // Exercise only this check process's AppKit hiding, without another application.
+            // An unpinned control establishes that hide actually removes windows on this host.
+            for pinned in [false, true] {
+                NSApp.unhideWithoutActivation()
+                chat.setAlwaysOnTop(pinned)
+                chat.showWithoutActivating()
+                try await Task.sleep(nanoseconds: 250_000_000)
+                NSApp.hide(nil)
+                try await Task.sleep(nanoseconds: 150_000_000)
+                assert(NSApp.isHidden, "Application hiding was not exercised")
+                let onScreen = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+                let listed = onScreen.contains { $0[kCGWindowNumber as String] as? Int == chat.window.windowNumber }
+                assert(chat.window.isVisible == pinned && listed == pinned,
+                       "Pin must control whether application hiding removes chat from the screen")
+                if pinned {
+                    chat.window.performClose(nil)
+                    assert(!chat.window.isVisible, "Explicit close must work while the application is hidden")
+                    chat.showWithoutActivating()
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                    assert(chat.window.isVisible && !chat.window.isKeyWindow,
+                           "Pinned chat must reopen without activating its hidden application")
+                    chat.hideWithoutActivating()
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                    assert(!chat.window.isVisible && !chat.isHiding, "Toggle hide must still dismiss pinned chat")
+                }
+                // Remove it from the application's hidden-window list before subsequent checks.
+                NSApp.unhideWithoutActivation()
+                chat.window.performClose(nil)
+            }
+            assert(NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost,
+                   "Application hiding checks stole focus")
+            print("PASS: pinned chat survives application hiding; unpinned chat hides; explicit close/toggle/reopen work.")
+            chat.showWithoutActivating()
+            assert(chat.window.standardWindowButton(.closeButton)?.isHiddenOrHasHiddenAncestor == false)
+            chat.window.standardWindowButton(.closeButton)?.performClick(nil)
+            assert(!chat.window.isVisible && !chat.isHiding, "Native close button must hide immediately")
+            for (key, code, modifiers) in [("\u{1b}", UInt16(53), NSEvent.ModifierFlags()),
+                                           ("w", UInt16(13), NSEvent.ModifierFlags.command)] {
+                chat.showWithoutActivating()
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                    timestamp: 0, windowNumber: chat.window.windowNumber, context: nil,
+                    characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+                if modifiers == .command { assert(chat.window.performKeyEquivalent(with: event)) }
+                else { chat.window.sendEvent(event) }
+                assert(!chat.window.isVisible && !chat.isHiding, "Native dismissal must not wait for the page")
+            }
+            print("PASS: native close button, Escape and Command+W hide immediately without WebKit.")
+            chat.showWithoutActivating()
+            let settings = SettingsPanel(contentRect: NSRect(x: 40, y: 40, width: 440, height: 240),
+                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            settings.isReleasedWhenClosed = false
+            settings.level = ChatWindow.settingsLevel
+            let picker = PrivateDropdown()
+            settings.contentView?.addSubview(picker.button)
+            picker.items = ["fixture-model", "another-model"]
+            settings.orderFrontRegardless()
+            picker.toggle()
+            let dropdown = settings.childWindows?.first
+            assert(dropdown?.isVisible == true && dropdown!.level.rawValue > settings.level.rawValue,
+                   "Dropdown level \(String(describing: dropdown?.level.rawValue)), Settings \(settings.level.rawValue), visible \(String(describing: dropdown?.isVisible))")
+            assert(settings.level.rawValue > chat.window.level.rawValue)
+            picker.close()
+            assert(settings.childWindows?.isEmpty != false)
+            // A plain NSPanel is demoted to level 8 when its modal session begins.
+            var checkedModal = false
+            let backendPopup = NSPopUpButton(frame: NSRect(x: 20, y: 70, width: 220, height: 32))
+            backendPopup.addItems(withTitles: ["Provider A", "Provider B"])
+            settings.contentView?.addSubview(backendPopup)
+            let backendMenu = MenuLevelFixture()
+            backendMenu.expectedParentLevel = { settings.level.rawValue }
+            backendPopup.menu?.delegate = backendMenu
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), RunLoop.Mode.modalPanel.rawValue as CFString) {
+                assert(settings.level.rawValue > chat.window.level.rawValue, "Modal Settings fell below pinned chat")
+                picker.toggle()
+                assert(settings.childWindows?.first?.level.rawValue ?? 0 > settings.level.rawValue)
+                picker.close()
+                backendPopup.performClick(nil)
+                assert(backendMenu.checked)
+                checkedModal = true
+                settings.performClose(nil)
+            }
+            NSApp.runModal(for: settings)
+            assert(checkedModal && NSApp.modalWindow !== settings && !settings.isVisible,
+                   "Closing Settings must end its modal session")
+            print("PASS: modal Settings and its native/provider model menus remain above pinned chat.")
+            settings.close()
+            let appDelegate = AppDelegate()
+            appDelegate.chatWindow = chat
+            let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            appDelegate.statusItem = statusItem
+            statusItem.button?.title = "Ghostbar Check"
+            appDelegate.buildMenu()
+            let statusMenu = MenuLevelFixture()
+            statusMenu.expectedParentLevel = { chat.window.level.rawValue }
+            statusMenu.onOpen = { menu in
+                appDelegate.menuWillOpen(menu)
+                let trackingMenu = statusItem.menu
+                for _ in 0..<3 { appDelegate.buildMenu() }
+                assert(statusItem.menu === trackingMenu, "Availability refresh replaced a tracking status menu")
+            }
+            statusMenu.onClose = { appDelegate.menuDidClose($0) }
+            statusItem.menu?.delegate = statusMenu
+            statusItem.button?.performClick(nil)
+            assert(statusMenu.checked && chat.window.level == ChatWindow.pinnedLevel)
+            print("PASS: status menu tracks above chat and restores pinned level.")
+            NSStatusBar.system.removeStatusItem(statusItem)
+
+            let attachmentPanel = NSOpenPanel()
+            var sheetFinished = false
+            attachmentPanel.beginSheetModal(for: chat.window) { _ in sheetFinished = true }
+            try await wait { chat.window.attachedSheet != nil && attachmentPanel.isVisible }
+            assert(attachmentPanel.level.rawValue >= chat.window.level.rawValue)
+            appDelegate.hotKeyToggleChat()
+            assert(!chat.isHiding && chat.window.isVisible, "Global shortcut hid an attachment sheet")
+            chat.window.endSheet(attachmentPanel, returnCode: .cancel)
+            try await wait { sheetFinished }
+            print("PASS: attachment sheet stays above chat and blocks global hiding.")
+            attachmentPanel.orderOut(nil)
+            chat.window.orderOut(nil)
         }
         print("Window UI check passed: isolated preferences, bridge, appearance/accessibility, glass/fallback, geometry, Pin/nonactivation, image previews. No credentials or network used.")
     }

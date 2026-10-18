@@ -181,12 +181,13 @@ button svg { display: block; width: 16px; height: 16px; flex: 0 0 auto; }
 }
 #header {
   display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between;
-  gap: 8px; flex: 0 0 auto; min-height: 48px; padding: 8px 12px 8px 16px;
+  gap: 8px; flex: 0 0 auto; min-height: 48px; padding: 8px 12px 8px 48px;
   border-bottom: 0; background: var(--chrome);
   box-shadow: none; cursor: default;
 }
 #header-left { flex: 1 1 auto; gap: 0; min-width: 0; }
-.brand-lockup { display: flex; align-items: center; min-width: 0; }
+.brand-lockup { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#global-shortcut-status { min-width: 0; max-width: 100%; color: var(--secondary); font: 500 12px/1.2 var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand-mark, #backend-badge, #dot { display: none; }
 .brand-name { color: var(--text); font-size: clamp(15px, calc(15px * var(--text-scale)), 16px); font-weight: 600; letter-spacing: -.02em; white-space: nowrap; }
 #header-actions { display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; margin-left: auto; }
@@ -562,7 +563,7 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--border-st
   .composer-tools-left { flex-wrap: wrap; }
   .composer-tools-left #model-wrap { order: -1; flex-basis: 100%; max-width: 100%; }
   :root { --gutter: 16px; }
-  #header { padding-inline: 12px; }
+  #header { padding-inline: 48px 12px; }
   #header-actions { gap: 2px; }
   #find-bar { padding: 8px 12px; }
   #empty-state h1 { font-size: calc(24px * var(--text-scale)); }

@@ -8,6 +8,13 @@ const input = document.getElementById('inp');
 let dialogReturnFocus = null;
 let quickCaptureRequest = null, quickCaptureSequence = 0;
 
+function setGlobalShortcutStatus(status) {
+  if (!status || typeof status.shortcut !== 'string' || typeof status.mode !== 'string') return;
+  const label = document.getElementById('global-shortcut-status');
+  label.textContent = status.shortcut + ' · ' + status.mode;
+  label.title = typeof status.detail === 'string' ? status.detail : '';
+}
+
 function isQuickCapturePending() { return quickCaptureRequest !== null; }
 function discardQuickCaptureFiles(files) {
   for (const file of files || []) {

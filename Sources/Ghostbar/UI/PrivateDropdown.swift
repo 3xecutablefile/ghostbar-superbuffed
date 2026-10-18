@@ -164,6 +164,8 @@ class PrivateDropdown: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSS
         panel.appearance = win.appearance
         panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
         win.addChildWindow(panel, ordered: .above)
+        // Adding a child first inherits its parent's level; raise it only after attaching.
+        panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.popUpMenu.rawValue, win.level.rawValue + 1))
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(searchField)
     }

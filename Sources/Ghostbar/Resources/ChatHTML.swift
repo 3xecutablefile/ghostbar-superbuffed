@@ -537,6 +537,9 @@ function setCaptureShortcut(s) { captureShortcut = s; }
 
 const MOD_KEYS = new Set(['Meta','Alt','Control','Shift']);
 let _scArmed = false, _scCapArmed = false;
+function resetShortcutArming() { _scArmed = false; _scCapArmed = false; }
+window.addEventListener('blur', resetShortcutArming);
+document.addEventListener('visibilitychange', resetShortcutArming);
 
 function triggerCapture() {
   if (!screenshotBtn.disabled) {

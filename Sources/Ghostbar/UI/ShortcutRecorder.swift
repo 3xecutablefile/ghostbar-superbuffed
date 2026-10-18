@@ -7,11 +7,13 @@ class ShortcutRecorder: NSObject {
     private var pending: RecordingShortcut
     private let storagePrefix: String
     private let defaultShortcut: RecordingShortcut
+    private let requiresKey: Bool
     var onChange: ((RecordingShortcut) -> Void)?
 
-    init(storagePrefix: String, defaultShortcut: RecordingShortcut) {
+    init(storagePrefix: String, defaultShortcut: RecordingShortcut, requiresKey: Bool = false) {
         self.storagePrefix = storagePrefix
         self.defaultShortcut = defaultShortcut
+        self.requiresKey = requiresKey
         let current = RecordingShortcut.load(prefix: storagePrefix, fallback: defaultShortcut)
         self.pending = current
         field = NSTextField(frame: NSRect(x: 0, y: 0, width: 110, height: 22))
@@ -65,6 +67,7 @@ class ShortcutRecorder: NSObject {
             pending = RecordingShortcut.load(prefix: storagePrefix, fallback: defaultShortcut)
             stopRecording(save: false)
         case 36, 76: // Return/Enter — confirm modifier-only
+            guard !requiresKey || !pending.key.isEmpty else { return }
             stopRecording(save: true)
         default:
             let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])

@@ -15,7 +15,8 @@ The original Swift/AppKit app and its Git history are retained.
 - Cancellation and retry handling that keeps the original search mode.
 - A runnable regression check using the actual WKWebView.
 - A **Pin: on/off** control in the chat header. On keeps Ghostbar above ordinary
-  app windows using the macOS floating level; off restores normal window stacking.
+  app windows using `NSWindow.Level.screenSaver + 100` (level 1100); off restores normal window stacking.
+  Pinned chat also remains visible when its application receives **Hide Others**.
   The choice is saved across launches, and the default is on.
 - **New chat** in the header confirms before clearing messages, drafts, and
   attachments. It stops the response/recording while keeping your model and settings.
@@ -67,7 +68,7 @@ Build using Xcode 26 / the macOS 26 SDK for the native Liquid Glass shell.
 git clone https://github.com/3xecutablefile/ghostbar-web-search.git
 cd ghostbar-web-search
 bash build.sh
-open dist/Ghostbar-v1.1.0-universal-adhoc.dmg
+open dist/Ghostbar-v1.3.4-universal-adhoc.dmg
 ```
 
 The script produces a universal DMG in `dist/`, along with `SHA256SUMS`, signing
@@ -186,7 +187,7 @@ Transcription fills the input box; press Enter to send it.
 
 | Action | Default Shortcut |
 |---|---|
-| Show/hide chat | Command+Option+M |
+| Show/hide chat | Control+Option+Command+G |
 | Start/stop microphone, with chat focused | Press and release Command+Option |
 | Capture screenshot, with chat focused | Press and release Command+Shift |
 | Send / new line | Enter / Shift+Enter |
@@ -200,8 +201,47 @@ Shortcut bindings are editable in Settings. Screenshots require a vision-capable
 model. Screen-capture exclusion is inherited from upstream and depends on macOS
 and the capture application; universal invisibility is not verified here.
 
-The new shortcuts apply while Ghostbar has keyboard focus. Escape first dismisses
-an open dialog, menu, search, or edit; hiding the window preserves the draft.
+The global show/hide shortcut uses macOS native hotkey registration, which does
+not require Accessibility permission. The default **Control+Option+Command+G**
+avoids common system shortcuts. Existing custom bindings remain saved; change
+Show / Hide in Settings to use the new default.
+The chat header shows the actual saved binding and its active input path. The
+status menu reports when neither global input path is available, so a registration
+conflict does not fail silently.
+
+A `CGEventTap` on a dedicated thread takes priority when Accessibility access is
+available, intercepting the shortcut before ordinary application handling. Native
+registration is the permission-free fallback. Only one global route owns the
+shortcut at a time, so delayed events cannot double-toggle chat.
+**Enable Keyboard Tap…** in the menu opens **System Settings →
+Privacy & Security → Accessibility** when needed; granting that permission is
+optional for the native hotkey. Native registration follows the current keyboard
+layout. Settings pauses global handling while you edit bindings. Microphone and
+screenshot shortcuts remain chat-focused. OS-reserved combinations, another app's
+registration, and protected input contexts can still limit global shortcut delivery.
+
+The Carbon fallback installs its handler and registration at the event dispatcher,
+following the approach in [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts/blob/main/Sources/KeyboardShortcuts/HotKey.swift).
+Event interception uses Apple's [CGEvent tap API](https://developer.apple.com/documentation/coregraphics/cgevent/tapcreate(tap:place:options:eventsofinterest:callback:userinfo:)).
+Successful registration alone is not proof of physical key delivery.
+
+Pinned chat uses level 1100, Settings uses 1101, and the native model picker opens
+above its parent, including during modal Settings. Chat briefly yields to the
+native status menu while that menu is open, then returns to 1100. Raising the panel
+does not activate Ghostbar or move keyboard focus from your current app. The global
+shortcut leaves an open attachment sheet in place.
+
+Pin also sets `NSWindow.canHide = false`, so ordinary application hiding cannot
+remove the panel. Pin off restores normal application-hiding behavior. Ghostbar's
+close button, Escape, Command+W, and show/hide shortcut still dismiss pinned chat.
+This does not establish compatibility with OS-enforced assessment sessions.
+The static [AssessPrep 12.2.0 inspection](docs/assessprep-static-analysis.md)
+records the relevant mechanisms and the unverified behavior.
+
+The new shortcuts apply while Ghostbar has keyboard focus. The native red close
+button, Escape, and Command+W hide chat immediately without relying on WebKit or
+the global hotkey; hiding preserves the draft. Native attachment sheets handle
+Escape themselves. Closing Settings also ends its modal session.
 Conversations are session-only and are not saved across app restarts. **New chat**
 is destructive after confirmation. Attachment import and completed responses do
 not move keyboard focus away from what you are editing.
@@ -264,10 +304,23 @@ swift build -c release
 bash Checks/run.sh
 ```
 
+For visible-window/menu/sheet checks and permission-dependent tap lifecycle checks:
+
+```bash
+bash Checks/run.sh --window-motion --event-tap
+```
+
+The tap lifecycle check skips when Accessibility access is unavailable. It never
+requests permission or posts keyboard events; physical cross-application shortcut
+delivery still requires a manual check with the installed app.
+
 Checks cover SSE framing, split Unicode, citation validation/deduplication,
 terminal events, errors, existing parsers, Web controls, retry, Stop, and link
 handling in WKWebView, rendered math/code, raw copy, attachment formats/limits,
 provider payloads, clipboard/drop import bridges, and attachment history/retries.
+They also cover elevated Pin state/restoration, real native hotkey registration
+and conflicts, native/tap routing, repeat suppression, rebinding, suspension, and
+cleanup without requesting permissions.
 Checks use fixture files and captured requests, with no provider calls. Physical
 keyboard/Finder gestures and live provider acceptance are separate integration checks.
 

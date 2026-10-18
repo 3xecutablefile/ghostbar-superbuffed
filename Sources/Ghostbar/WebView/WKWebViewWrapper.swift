@@ -236,6 +236,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
             sendSystemAccessibility()
             sendSavedModel()
             sendAlwaysOnTop()
+            sendGlobalShortcutStatus()
             sendShortcut()
             sendCaptureShortcut()
             sendScreenshotPrompt()
@@ -548,6 +549,12 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         if let saved = UserDefaults.standard.string(forKey: "selectedModel") {
             view.evaluateJavaScript("setSavedModel(\(jsonString([saved]))[0])", completionHandler: nil)
         }
+    }
+
+    func sendGlobalShortcutStatus() {
+        guard uiReady, let delegate = NSApp.delegate as? AppDelegate,
+              let bytes = try? JSONSerialization.data(withJSONObject: delegate.globalShortcutStatus) else { return }
+        view.evaluateJavaScript("window.setGlobalShortcutStatus?.(\(String(decoding: bytes, as: UTF8.self)))", completionHandler: nil)
     }
 
     func sendAlwaysOnTop() {

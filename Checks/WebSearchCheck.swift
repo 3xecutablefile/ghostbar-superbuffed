@@ -121,6 +121,20 @@ struct WebSearchCheck {
         let result = try await view.evaluateJavaScript(#"""
         (() => {
           function check(ok, message) { if (!ok) throw new Error(message); }
+          setGlobalShortcutStatus({shortcut:'⌘K', mode:'Native', detail:'Registered'});
+          check(document.getElementById('global-shortcut-status').textContent === '⌘K · Native', 'Actual global shortcut is visible');
+          setGlobalShortcutStatus({shortcut:'⌃⌥⌘G', mode:'Event tap', detail:'Enabled'});
+          check(document.getElementById('global-shortcut-status').textContent === '⌃⌥⌘G · Event tap', 'Global backend status updates');
+          setGlobalShortcutStatus(null);
+          const modifiers = {key:'Alt', metaKey:true, altKey:true, bubbles:true};
+          document.dispatchEvent(new KeyboardEvent('keydown', modifiers));
+          check(_scArmed, 'Modifier-only microphone chord did not arm');
+          resetShortcutArming(); // Native hide/show after the tap consumed Command+Option+M.
+          document.dispatchEvent(new KeyboardEvent('keyup', {key:'Alt', bubbles:true}));
+          check(!_scArmed && !_scCapArmed && micState === 'idle', 'Consumed global chord triggered microphone');
+          document.dispatchEvent(new KeyboardEvent('keydown', modifiers));
+          window.dispatchEvent(new Event('blur'));
+          check(!_scArmed && !_scCapArmed, 'Focus loss retained an armed shortcut');
           setSavedModel('model:13b');
           receiveModels(['model:7b', 'model:13b', ...Array.from({length:450}, (_,i) => 'other-' + i)], 'ollama', 'model:13b');
           check(model === 'model:13b' && modelName.textContent === 'model:13b', 'Exact saved model variant');

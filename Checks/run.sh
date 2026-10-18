@@ -3,6 +3,10 @@
 set -euo pipefail
 mkdir -p .build/checks
 target="$(uname -m)-apple-macosx13.0"
+swiftc -target "$target" Sources/Ghostbar/Config/RecordingShortcut.swift \
+  Sources/Ghostbar/App/NativeGlobalHotKey.swift Sources/Ghostbar/App/GlobalHotKey.swift \
+  Checks/GlobalHotKeyCheck.swift -o .build/checks/global-hotkey
+.build/checks/global-hotkey "$@"
 swiftc -target "$target" Sources/Ghostbar/Streaming/StreamParsers.swift \
   Sources/Ghostbar/Streaming/StreamDelegate.swift Sources/Ghostbar/Resources/RichContent.swift \
   Sources/Ghostbar/Resources/ChatHTML.swift Sources/Ghostbar/UI/PrivateDropdown.swift \
@@ -14,4 +18,4 @@ swiftc -target "$target" Sources/Ghostbar/WebView/ChatAttachment.swift Checks/At
 swiftc -target "$target" Sources/Ghostbar/*/*.swift Checks/AttachmentBridgeCheck.swift -o .build/checks/attachment-bridge
 .build/checks/attachment-bridge
 swiftc -target "$target" Sources/Ghostbar/*/*.swift Checks/WindowUICheck.swift -o .build/checks/window-ui
-.build/checks/window-ui
+.build/checks/window-ui "$@"

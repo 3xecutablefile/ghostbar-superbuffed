@@ -1,9 +1,11 @@
 import AppKit
 
-class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem?
     var chatWindow: ChatWindow?
     var globalHotKey: GlobalHotKey?
+    private var statusMenuIsOpen = false
+    private var menuRebuildPending = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -17,10 +19,58 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             atPath: NSHomeDirectory() + "/.ollama-chat",
             withIntermediateDirectories: true)
         globalHotKey = GlobalHotKey { [weak self] in self?.hotKeyToggleChat() }
+        globalHotKey?.onAvailabilityChange = { [weak self] in
+            self?.buildMenu()
+            self?.chatWindow?.webView.sendGlobalShortcutStatus()
+        }
+        buildMenu()
+        if CommandLine.arguments.contains("--debug-shortcut") {
+            NSLog("Ghostbar shortcut startup native=%@ tap=%@", String(describing: globalHotKey?.nativeStatus), String(globalHotKey?.isActive == true))
+        }
+        if CommandLine.arguments.contains("--show-chat") { toggleChat() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { globalHotKey?.stop() }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if sender.modalWindow != nil { sender.abortModal() }
+        return .terminateNow
+    }
+
+    var globalShortcutStatus: [String: String] {
+        let key = (globalHotKey?.configuredShortcut ?? .toggle).displayString
+        let mode: String
+        let detail: String
+        switch globalHotKey?.activeBackend ?? .stopped {
+        case .suspended:
+            mode = "Paused"
+            detail = "Global shortcut is paused while Settings is open."
+        case .eventTap:
+            mode = "Event tap"
+            detail = "Keyboard interception is enabled before ordinary application handling."
+        case .native:
+            mode = "Native"
+            detail = "Native macOS hotkey registered. Enable Keyboard Tap in the menu for interception."
+        case .resolving:
+            mode = "Updating"
+            detail = "Updating the shortcut for the current keyboard layout."
+        case .local:
+            mode = "Local only"
+            detail = "Open Settings to change the shortcut, or enable Keyboard Tap in the menu."
+        case .stopped:
+            mode = "Inactive"
+            detail = "Global shortcut handling is stopped."
+        }
+        return ["shortcut": key, "mode": mode, "detail": detail]
     }
 
     func hotKeyToggleChat() {
+        if CommandLine.arguments.contains("--debug-shortcut") {
+            NSLog("Ghostbar shortcut toggle visible=%@", String(chatWindow?.window.isVisible == true))
+        }
+        guard chatWindow?.window.attachedSheet == nil else { return }
         if chatWindow == nil { chatWindow = ChatWindow() }
+        chatWindow?.setStatusMenuTracking(statusMenuIsOpen)
         if chatWindow?.window.isVisible == true && chatWindow?.isHiding == false {
             chatWindow?.hideWithoutActivating()
         } else {
@@ -48,7 +98,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func buildMenu() {
+        guard !statusMenuIsOpen else { menuRebuildPending = true; return }
         let menu = NSMenu()
+        menu.delegate = self
         menu.autoenablesItems = false
         let openItem = NSMenuItem(title: "Open chat", action: #selector(toggleChat), keyEquivalent: "")
         openItem.target = self
@@ -59,6 +111,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsItem.target = self
         settingsItem.isEnabled = true
         menu.addItem(settingsItem)
+        if let hotKey = globalHotKey {
+            let available = hotKey.isGlobalAvailable || hotKey.isSuspended
+            let title = hotKey.isSuspended ? "Shortcut paused in Settings" : available
+                ? "Show / Hide: \(hotKey.configuredShortcut.displayString) · \(globalShortcutStatus["mode"] ?? "")"
+                : "Shortcut unavailable — change in Settings…"
+            let shortcutStatus = NSMenuItem(title: title, action: available ? nil : #selector(configureBackend), keyEquivalent: "")
+            shortcutStatus.target = self
+            shortcutStatus.isEnabled = !available
+            menu.addItem(shortcutStatus)
+        }
+        if globalHotKey?.isActive == false {
+            let shortcutItem = NSMenuItem(title: "Enable Keyboard Tap…", action: #selector(enableGlobalShortcut), keyEquivalent: "")
+            shortcutItem.target = self
+            shortcutItem.isEnabled = true
+            menu.addItem(shortcutItem)
+        }
         menu.addItem(.separator())
         let quitItem = NSMenuItem(title: "Quit", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
@@ -67,8 +135,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem?.menu = menu
     }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        statusMenuIsOpen = true
+        chatWindow?.setStatusMenuTracking(true)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        statusMenuIsOpen = false
+        chatWindow?.setStatusMenuTracking(false)
+        if menuRebuildPending {
+            menuRebuildPending = false
+            DispatchQueue.main.async { [weak self] in self?.buildMenu() }
+        }
+    }
+
     @objc func toggleChat() {
         if chatWindow == nil { chatWindow = ChatWindow() }
+        chatWindow?.setStatusMenuTracking(statusMenuIsOpen)
         chatWindow?.showWithoutActivating()
     }
 
@@ -79,7 +162,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in self?.showSettingsPanel() }
     }
 
+    @objc private func enableGlobalShortcut() {
+        globalHotKey?.start(requestAccess: true)
+        if globalHotKey?.isActive == false,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     private func showSettingsPanel() {
+        globalHotKey?.isSuspended = true
+        defer {
+            globalHotKey?.isSuspended = false
+            globalHotKey?.start()
+        }
         NSApp.activate(ignoringOtherApps: true) // Settings is an explicit editing action.
         let cfg = BackendConfig.current
 
@@ -88,13 +184,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let pad: CGFloat = 24
         let panelW = min(600, visibleFrame.width - 32)
 
-        let panel = NSPanel(
+        let panel = SettingsPanel(
             contentRect: NSRect(x: 0, y: 0, width: panelW, height: 720),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         panel.title = "Settings"
+        panel.level = ChatWindow.settingsLevel
         panel.sharingType = .none
         switch UserDefaults.standard.string(forKey: "uiAppearance") {
         case "light": panel.appearance = NSAppearance(named: .aqua)
@@ -385,10 +482,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let shortcutHint = helpText("Click to record. Return confirms a modifier-only shortcut; Escape cancels.")
         objc_setAssociatedObject(stack, "recorder", recorder, .OBJC_ASSOCIATION_RETAIN)
 
-        let toggleRecorder = ShortcutRecorder(storagePrefix: "toggleShortcut", defaultShortcut: .defaultToggle)
+        let toggleRecorder = ShortcutRecorder(storagePrefix: "toggleShortcut", defaultShortcut: .defaultToggle, requiresKey: true)
         toggleRecorder.onChange = { [weak self] s in self?.globalHotKey?.register(s) }
         let toggleRow = formRow("Show / Hide", controls: [toggleRecorder.field])
-        let toggleHint = helpText("Show or hide the chat window. A key is required; Escape cancels.")
+        let toggleHint = helpText("Default: \(RecordingShortcut.defaultToggle.displayString). Native global hotkey; Accessibility is optional. A key is required; Escape cancels.")
         objc_setAssociatedObject(stack, "toggleRecorder", toggleRecorder, .OBJC_ASSOCIATION_RETAIN)
 
         let captureRecorder = ShortcutRecorder(storagePrefix: "captureShortcut", defaultShortcut: .defaultCapture)

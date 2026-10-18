@@ -6,7 +6,7 @@ struct RecordingShortcut {
 
     static let `default`        = RecordingShortcut(modifiers: [.command, .option], key: "")
     static let defaultCapture   = RecordingShortcut(modifiers: [.command, .shift], key: "")
-    static let defaultToggle    = RecordingShortcut(modifiers: [.command, .option], key: "m")
+    static let defaultToggle    = RecordingShortcut(modifiers: [.control, .option, .command], key: "g")
 
     static func load(prefix: String, fallback: RecordingShortcut) -> RecordingShortcut {
         let raw = UserDefaults.standard.integer(forKey: "\(prefix)Modifiers")

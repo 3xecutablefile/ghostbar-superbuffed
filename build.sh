@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
-export VERSION="${VERSION:-1.1.0}"
+export VERSION="${VERSION:-1.3.4}"
 export SIGNING_MODE="${SIGNING_MODE:-adhoc}"
 export MACOSX_DEPLOYMENT_TARGET=13.0
 
