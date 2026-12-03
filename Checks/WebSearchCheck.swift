@@ -96,6 +96,13 @@ struct WebSearchCheck {
         var ollama = StreamDecoder(isSSE: false)
         _ = ollama.feed(Data("{\"message\":{\"content\":\"OK\"}}".utf8))
         require(OllamaStreamParser().token(from: ollama.finish()[0]) == "OK", "Unterminated Ollama record")
+        let chatError = OpenAIStreamParser(), anthropicError = AnthropicStreamParser(), ollamaError = OllamaStreamParser()
+        _ = chatError.token(from: event(["error": ["message": "Fixture quota exceeded"]]))
+        _ = anthropicError.token(from: event(["type": "error", "error": ["message": "Fixture overloaded"]]))
+        _ = ollamaError.token(from: event(["error": "Fixture model unavailable"]))
+        require(chatError.isComplete && chatError.errorMessage == "Fixture quota exceeded", "OpenAI streaming error lost")
+        require(anthropicError.isComplete && anthropicError.errorMessage == "Fixture overloaded", "Anthropic streaming error lost")
+        require(ollamaError.isComplete && ollamaError.errorMessage == "Fixture model unavailable", "Ollama streaming error lost")
 
         _ = NSApplication.shared
         let picker = PrivateDropdown()
@@ -309,7 +316,10 @@ struct WebSearchCheck {
           check(messages.some(m => m.attachments?.includes(a.id)), 'Follow-up / retry lost original attachment IDs');
           document.querySelector('#attachments button').click();
           check(!pendingAttachments.length, 'Attachment removal');
-          receiveAttachments([c]); document.getElementById('inp').value = ''; send();
+          receiveAttachments([c]); document.getElementById('inp').value = '';
+          webSearch = true; updateWebButton(); send();
+          check(!busy && pendingAttachments.includes(c.id) && document.getElementById('attachment-error').textContent.includes('Type a search question'), 'Attachment-only search used a fabricated query');
+          webSearch = false; updateWebButton(); send();
           check(lastAttachments[0] === c.id && lastUserText.includes('attached files'), 'Attachment-only send');
           appendToken('Done'); endStream(false);
           return 'PASS';

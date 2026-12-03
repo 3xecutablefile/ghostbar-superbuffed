@@ -177,7 +177,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             globalHotKey?.start()
         }
         NSApp.activate(ignoringOtherApps: true) // Settings is an explicit editing action.
-        let cfg = BackendConfig.current
+        let cfg: BackendConfig
+        do {
+            cfg = try BackendConfig.load()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Could not load the saved API key"
+            alert.informativeText = error.localizedDescription
+            alert.alertStyle = .warning
+            alert.runModal()
+            return
+        }
 
         let visibleFrame = (chatWindow?.window.screen ?? NSScreen.main)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -612,7 +622,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             @objc func cancel() { onCancel?() }
         }
         let btnHandler = BtnHandler()
-        btnHandler.onSave   = { saved = true;  NSApp.stopModal() }
+        btnHandler.onSave = {
+            let idx = backendPopup.indexOfSelectedItem
+            let preset = idx < presets.count ? presets[idx] : presets[0]
+            var newCfg = BackendConfig(
+                type: preset.type,
+                url: urlField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                apiKey: keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            if newCfg.url.isEmpty { newCfg.url = preset.url }
+            do {
+                try BackendConfig.save(newCfg)
+                saved = true
+                NSApp.stopModal()
+            } catch {
+                // Keep the form and entered key available for retry.
+                let alert = NSAlert()
+                alert.messageText = "Settings were not saved"
+                alert.informativeText = error.localizedDescription
+                alert.alertStyle = .warning
+                alert.beginSheetModal(for: panel)
+            }
+        }
         btnHandler.onCancel = { saved = false; NSApp.stopModal() }
         saveBtn.target   = btnHandler; saveBtn.action   = #selector(BtnHandler.save)
         cancelBtn.target = btnHandler; cancelBtn.action = #selector(BtnHandler.cancel)
@@ -697,15 +728,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         if saved {
-            let idx = backendPopup.indexOfSelectedItem
-            let preset = idx < presets.count ? presets[idx] : presets[0]
-            var newCfg = BackendConfig(
-                type:   preset.type,
-                url:    urlField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
-                apiKey: keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-            if newCfg.url.isEmpty { newCfg.url = preset.url }
-            BackendConfig.current = newCfg
             if !modelPicker.selected.isEmpty {
                 UserDefaults.standard.set(modelPicker.selected, forKey: "selectedModel")
             }

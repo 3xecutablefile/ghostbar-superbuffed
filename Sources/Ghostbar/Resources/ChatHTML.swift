@@ -404,8 +404,8 @@ function updateWebButton() {
   webBtn.classList.toggle('on', webSearch);
   webBtn.setAttribute('aria-pressed', String(webSearch));
   webBtn.title = webSearchAvailable
-    ? (webSearch ? 'Search the web: on' : 'Search the web: off') + ' · Uses your provider'
-    : 'Requires an OpenAI/Azure endpoint supporting Responses web_search';
+    ? (webSearch ? 'Search the web: on' : 'Search the web: off') + ' · DuckDuckGo + direct page retrieval, no search API key'
+    : 'Web search is loading';
   window.refreshUI?.();
 }
 function setWebSearchAvailable(available) {
@@ -851,6 +851,12 @@ function onScreenshotError(permissionRequired = false) {
   if (!permissionRequired) addMsg('err').textContent = 'Screen capture failed. Try again on a visible desktop window.';
 }
 
+function webSearchFinished() {
+  if (!streaming || !currentBody) return;
+  const label = currentBody.closest('.msg').querySelector('.lbl');
+  label.textContent = label.textContent.replace(' · searching web…', ' · answering with web sources');
+}
+
 function sendText(text, files = pendingAttachments.slice(), search = webSearch, requestModel = model) {
   if (busy || attachmentImporting || window.isQuickCapturePending?.() || !text) return;
   if (!Array.isArray(files)) files = [];
@@ -904,6 +910,10 @@ function send() {
   if (typeof editingMessage !== 'undefined' && editingMessage) { submitEdit(); return; }
   const inp = document.getElementById('inp');
   let text = inp.value.trim();
+  if (!text && webSearch && pendingAttachments.length) {
+    onAttachmentError('Type a search question when Web is on, or turn Web off to read attachments without searching.');
+    return;
+  }
   if (!text && pendingAttachments.length) text = pendingAttachments.every(id => attachmentMetadata.get(id).kind === 'image')
     ? screenshotPrompt || 'Read the attached images and help with their contents.'
     : 'Read the attached files and help with their contents.';

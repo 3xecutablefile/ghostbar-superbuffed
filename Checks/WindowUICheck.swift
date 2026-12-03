@@ -64,6 +64,7 @@ private final class WindowFixture: WKWebViewWrapper {
 @main
 struct WindowUICheck {
     @MainActor static func main() async throws {
+        isolateBackendConfiguration()
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         let suite = "Ghostbar.WindowUICheck." + UUID().uuidString

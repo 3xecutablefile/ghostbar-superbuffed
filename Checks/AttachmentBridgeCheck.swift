@@ -37,6 +37,7 @@ private final class FixtureDrag: NSObject, NSDraggingInfo {
 
 private final class FixtureWrapper: WKWebViewWrapper, WKNavigationDelegate {
     var requests: [URLRequest] = []
+    var streamParsers: [StreamParser] = []
     var bridgeMessages: [[String: Any]] = []
     var pickerCalls = 0
     var domDropCalls = 0
@@ -101,7 +102,9 @@ private final class FixtureWrapper: WKWebViewWrapper, WKNavigationDelegate {
 
     override func startStream(req: URLRequest, parser: StreamParser) {
         requests.append(req) // Keep real validation, immutable-store lookup, and request building; stop before URLSession.
-        view.evaluateJavaScript("appendToken('Fixture response.');endStream(false)", completionHandler: nil)
+        streamParsers.append(parser)
+        let sources = String(decoding: try! JSONSerialization.data(withJSONObject: parser.sources), as: UTF8.self)
+        view.evaluateJavaScript("appendToken('Fixture response.');receiveSources(\(sources));endStream(false)", completionHandler: nil)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true }
@@ -159,6 +162,7 @@ struct AttachmentBridgeCheck {
     }
 
     @MainActor static func run() async throws {
+        isolateBackendConfiguration()
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         // Argument-domain values are process-local and precede saved defaults. No user domain is read or changed.
@@ -425,10 +429,84 @@ struct AttachmentBridgeCheck {
                     "New conversation inherited cleared history")
         try require(String(decoding: freshData, as: UTF8.self).contains("Fresh import"), "New conversation failed to resolve its fresh attachment")
         try await checkQuickCapture(wrapper, pixels: screenshot.bytes)
+        try await checkIndependentSearch(wrapper)
         try require(wrapper.loadCalls == 1, "Clear tried to reload the entire chat page")
         try require(wrapper.unexpectedCalls.isEmpty, "Unexpected side-effect bridge call")
         try require(wrapper.view.window == nil, "Check unexpectedly created a window")
         print("Attachment bridge check passed: real WKWebViewWrapper + ChatHTML; named file-URL/TIFF pasteboards, text pass-through, mocked native drop, DOM drop routing, picker button bridge, metadata-only attachment send, native provider payload/history; clear-chat stream cancellation, discarded recording callbacks, historical/pending attachment release, legacy screenshot reset, stale import/capture/quickcapture success and failure, new-import isolation, fresh budgets/history/send; quickcapture ID validation, permission/error isolation, begin/ready/end, metadata-only stored image, fail-closed invalid results and retained bytes without a readiness callback. No general/drag pasteboard access, desktop capture, visible window, preferences writes or network requests.")
+    }
+
+    @MainActor private static func checkIndependentSearch(_ wrapper: FixtureWrapper) async throws {
+        try await clear(wrapper)
+        let engineHTML = Data("<html><body><div class='result'><a class='result__a' href='https://evidence.example/article'>Evidence title</a><p class='result__snippet'>A search snippet.</p></div></body></html>".utf8)
+        let pageHTML = Data("<html><body><main><p>Retrieved page evidence.</p></main></body></html>".utf8)
+        var queries: [String] = []
+        wrapper.webSearchService = WebSearchService { url in
+            if url.host == "html.duckduckgo.com" {
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first!.value!
+                await MainActor.run { queries.append(query) }
+                return WebSearchPage(data: engineHTML, url: url, mimeType: "text/html")
+            }
+            return WebSearchPage(data: pageHTML, url: url, mimeType: "text/html")
+        }
+        let privateFile = try AttachmentImporter.decode(Data("Private attachment fixture".utf8), name: "private.txt")
+        wrapper.importAttachments { _, _ in [privateFile] }
+        try await wait("search attachment import") { try await js(wrapper, "!attachmentImporting") as? Bool == true }
+        for (backend, path) in [("openai", "/chat/completions"), ("openrouter", "/chat/completions"), ("anthropic", "/messages"), ("ollama", "/api/chat")] {
+            try BackendConfig.save(BackendConfig(type: BackendType(rawValue: backend)!, url: "https://attachment-check.invalid/v1", apiKey: ""))
+            let before = wrapper.requests.count
+            wrapper.streamResponse(messages: [
+                ["role": "user", "content": "Private earlier question"],
+                ["role": "assistant", "content": "Private earlier response"],
+                ["role": "user", "content": "Public question", "attachments": [privateFile.id]]
+            ], model: "attachment-fixture", webSearch: true)
+            try await wait("independent search: " + backend) { wrapper.requests.count == before + 1 }
+            let request = wrapper.requests.last!
+            let payload = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let json = String(decoding: request.httpBody!, as: UTF8.self)
+            try require(request.url!.path.hasSuffix(path), "Web search used the wrong model API for " + backend)
+            try require(payload["tools"] == nil && payload["tool_choice"] == nil && payload["input"] == nil,
+                        "Independent search still requested a hosted search tool")
+            try require(json.contains("Retrieved page evidence.") && json.contains("Private attachment fixture") && json.contains("Private earlier question"),
+                        "Web search lost evidence, attachment content or conversation history")
+            try require(wrapper.streamParsers.last?.sources.first?["url"] == "https://evidence.example/article", "Actual search sources did not reach the stream")
+            try require(wrapper.streamParsers.last?.isSSE == (backend != "ollama"), "Search changed the stream framing")
+        }
+        try require(queries == Array(repeating: "Public question", count: 4), "Search leaked history or attachments to the search engine")
+        // Web off must skip retrieval entirely.
+        let beforePlain = wrapper.requests.count
+        wrapper.streamResponse(messages: [["role": "user", "content": "Offline question"]], model: "attachment-fixture")
+        try require(wrapper.requests.count == beforePlain + 1 && queries.count == 4 && wrapper.streamParsers.last?.sources.isEmpty == true,
+                    "Web off performed retrieval or retained stale sources")
+
+        // Search failure never reaches the model. No silent ungrounded fallback.
+        let beforeFailure = wrapper.requests.count
+        wrapper.webSearchService = WebSearchService { _ in throw WebSearchError("Search fixture unavailable") }
+        wrapper.streamResponse(messages: [["role": "user", "content": "Fail search"]], model: "attachment-fixture", webSearch: true)
+        try await wait("search error visible") { try await js(wrapper, "bridgeLog.tokens.includes('Search fixture unavailable')") as? Bool == true }
+        try require(wrapper.requests.count == beforeFailure, "Failed search made an ungrounded model call")
+
+        // A late result after Stop, New chat or a superseding send must never start a stream.
+        for action in ["stop", "clear", "supersede"] {
+            var continuation: CheckedContinuation<WebSearchPage, Error>?
+            wrapper.webSearchService = WebSearchService { url in
+                try await withCheckedThrowingContinuation { next in
+                    Task { @MainActor in continuation = next }
+                }
+            }
+            let before = wrapper.requests.count
+            wrapper.streamResponse(messages: [["role": "user", "content": "Delayed search"]], model: "attachment-fixture", webSearch: true)
+            try await wait("delayed search started") { continuation != nil }
+            if action == "stop" {
+                _ = try await js(wrapper, "window.webkit.messageHandlers.stopStream.postMessage({});true")
+                try await wait("stop clears search generation") { wrapper.currentStreamID == nil }
+            } else if action == "clear" { wrapper.clearChat() }
+            else { wrapper.streamResponse(messages: [["role": "user", "content": "Replacement"]], model: "attachment-fixture") }
+            continuation!.resume(returning: WebSearchPage(data: engineHTML, url: URL(string: "https://html.duckduckgo.com/html/")!, mimeType: "text/html"))
+            try await Task.sleep(nanoseconds: 50_000_000)
+            try require(wrapper.requests.count == before + (action == "supersede" ? 1 : 0), "Late cancelled search started a model request")
+        }
+        print("Independent search bridge passed: all four backends, attachments/history, source propagation, Web off, failure and Stop/clear/supersede races")
     }
 
     @MainActor private static func checkQuickCapture(_ wrapper: FixtureWrapper, pixels: Data) async throws {

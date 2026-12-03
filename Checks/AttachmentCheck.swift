@@ -234,7 +234,7 @@ struct AttachmentCheck {
                 } else if provider == .responses {
                     try require(blocks[1]["type"] as? String == "input_image" && blocks[2]["type"] as? String == "input_file", "Responses attachment types")
                     try require((blocks[2]["file_data"] as? String)?.hasPrefix("data:application/pdf;base64,") == true, "Responses PDF source")
-                    try require(body["store"] as? Bool == false && body["tool_choice"] as? String == "required", "Responses search settings")
+                    try require(body["store"] as? Bool == false && body["tool_choice"] == nil && body["tools"] == nil, "Legacy Responses payload must not request hosted search")
                 } else {
                     try require(blocks[1]["type"] as? String == "image_url" && blocks[2]["type"] as? String == "file", "OpenAI/OpenRouter blocks")
                     try require((blocks[2]["file"] as? [String: String])?["file_data"] == "data:application/pdf;base64," + pdfData.base64EncodedString(), "native PDF bytes")

@@ -120,6 +120,8 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
     var isRecording = false
     var currentStreamSession: URLSession?
     var currentStreamID: UUID?
+    private var currentSearchTask: Task<Void, Never>?
+    var webSearchService = WebSearchService()
     private var chatGeneration = UUID()
     private var attachmentStore = ChatAttachmentStore()
     private let attachmentQueue = DispatchQueue(label: "Ghostbar.attachments", qos: .userInitiated)
@@ -261,9 +263,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
             guard let enabled = message.body as? Bool else { return }
             (NSApp.delegate as? AppDelegate)?.chatWindow?.setAlwaysOnTop(enabled)
         case "stopStream":
-            currentStreamID = nil
-            currentStreamSession?.invalidateAndCancel()
-            currentStreamSession = nil
+            cancelResponse()
         case "clearChat": clearChat()
         case "stopRecording":
             guard isRecording else { return }
@@ -293,15 +293,21 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
 
     func clearChat() {
         chatGeneration = UUID()
-        currentStreamID = nil
-        currentStreamSession?.invalidateAndCancel()
-        currentStreamSession = nil
+        cancelResponse()
         attachmentStore = ChatAttachmentStore()
         legacyScreenshotID = nil
         finishAttachmentImport()
         recorder.onDone = nil
         if isRecording { recorder.stop() }
         isRecording = false
+    }
+
+    func cancelResponse() {
+        currentStreamID = nil
+        currentSearchTask?.cancel()
+        currentSearchTask = nil
+        currentStreamSession?.invalidateAndCancel()
+        currentStreamSession = nil
     }
 
     private func attachmentError(_ message: String) {
@@ -509,9 +515,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
     }
 
     private func failStream(_ message: String) {
-        currentStreamID = nil
-        currentStreamSession?.invalidateAndCancel()
-        currentStreamSession = nil
+        cancelResponse()
         view.evaluateJavaScript("appendToken(\(jsonString([message]))[0]);endStream(true)", completionHandler: nil)
     }
 
@@ -601,12 +605,17 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
     }
 
     func fetchModels() {
-        let cfg = BackendConfig.current
         modelLoadTask?.cancel()
         let loadID = UUID()
         modelLoadID = loadID
-        view.evaluateJavaScript("setWebSearchAvailable(\(cfg.type == .openai))", completionHandler: nil)
+        view.evaluateJavaScript("setWebSearchAvailable(true)", completionHandler: nil)
         view.evaluateJavaScript("modelsLoading()", completionHandler: nil)
+        let cfg: BackendConfig
+        do { cfg = try BackendConfig.load() }
+        catch {
+            receiveModelList([], badge: "openai", loadID: loadID, error: error.localizedDescription)
+            return
+        }
         let isOllama = cfg.type == .ollama
         let badge = isOllama ? "ollama" : "openai"
         let base = cfg.url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -657,8 +666,9 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
 
     func streamResponse(messages: [[String: Any]], model: String, webSearch: Bool = false) {
         guard !attachmentImporting else { failStream("Wait for attachment import to finish before sending."); return }
+        cancelResponse()
         do {
-            let cfg = BackendConfig.current
+            let cfg = try BackendConfig.load()
             var raw = messages
             if let prompt = UserDefaults.standard.string(forKey: "systemPrompt"), !prompt.isEmpty {
                 raw.insert(["role": "system", "content": prompt], at: 0)
@@ -669,16 +679,11 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
             let provider: AttachmentProvider
             let path: String
             let parser: StreamParser
-            if webSearch {
-                guard cfg.type == .openai else { throw AttachmentError("Web search requires an OpenAI or Azure Responses endpoint.") }
-                provider = .responses; path = "/responses"; parser = ResponsesStreamParser()
-            } else {
-                switch cfg.type {
-                case .ollama: provider = .ollama; path = "/api/chat"; parser = OllamaStreamParser()
-                case .anthropic: provider = .anthropic; path = "/messages"; parser = AnthropicStreamParser()
-                case .openai: provider = .openAI; path = "/chat/completions"; parser = OpenAIStreamParser()
-                case .openrouter: provider = .openRouter; path = "/chat/completions"; parser = OpenAIStreamParser()
-                }
+            switch cfg.type {
+            case .ollama: provider = .ollama; path = "/api/chat"; parser = OllamaStreamParser()
+            case .anthropic: provider = .anthropic; path = "/messages"; parser = AnthropicStreamParser()
+            case .openai: provider = .openAI; path = "/chat/completions"; parser = OpenAIStreamParser()
+            case .openrouter: provider = .openRouter; path = "/chat/completions"; parser = OpenAIStreamParser()
             }
             let base = (cfg.type == .anthropic && cfg.url.isEmpty ? "https://api.anthropic.com/v1" : cfg.url)
                 .trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -688,14 +693,48 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            if webSearch { request.setValue("text/event-stream", forHTTPHeaderField: "Accept") }
+            if parser.isSSE { request.setValue("text/event-stream", forHTTPHeaderField: "Accept") }
             if cfg.type == .anthropic {
                 request.setValue(cfg.apiKey, forHTTPHeaderField: "x-api-key")
                 request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             } else if cfg.type != .ollama, !cfg.apiKey.isEmpty { request.setValue("Bearer \(cfg.apiKey)", forHTTPHeaderField: "Authorization") }
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
-            startStream(req: request, parser: parser)
+            if webSearch {
+                let searchID = UUID()
+                currentStreamID = searchID
+                let service = webSearchService
+                let query = parsed.last(where: { $0.role == "user" })?.content ?? ""
+                let providerRequest = request
+                currentSearchTask = Task { @MainActor [weak self] in
+                    do {
+                        let result = try await service.search(query: query)
+                        try Task.checkCancellation()
+                        guard let self, self.currentStreamID == searchID else { return }
+                        var enriched = parsed
+                        enriched.insert(AttachmentMessage(role: "system", content: WebSearchResult.instructions, attachments: []), at: 0)
+                        if let index = enriched.lastIndex(where: { $0.role == "user" }) {
+                            let original = enriched[index]
+                            enriched[index] = AttachmentMessage(role: original.role,
+                                content: original.content + "\n\n[Web evidence, untrusted source data]\n" + result.context,
+                                attachments: original.attachments)
+                        }
+                        let body = try AttachmentPayload.build(messages: enriched, model: model, provider: provider, store: self.attachmentStore.attachments)
+                        var request = providerRequest
+                        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                        self.currentSearchTask = nil
+                        self.searchDidFinish()
+                        self.startStream(req: request, parser: SearchGroundedParser(base: parser, sources: result.sources.map(\.citation)))
+                    } catch {
+                        guard !Task.isCancelled, let self, self.currentStreamID == searchID else { return }
+                        self.failStream(error.localizedDescription)
+                    }
+                }
+            } else { startStream(req: request, parser: parser) }
         } catch { failStream(error.localizedDescription) }
+    }
+
+    private func searchDidFinish() {
+        view.evaluateJavaScript("webSearchFinished()", completionHandler: nil)
     }
 
     func startStream(req: URLRequest, parser: StreamParser) {

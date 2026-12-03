@@ -15,6 +15,16 @@ extension StreamParser {
     var isComplete: Bool { false }
 }
 
+/// Preserve the provider's stream protocol while supplying actual retrieval sources.
+struct SearchGroundedParser: StreamParser {
+    let base: StreamParser
+    let sources: [[String: String]]
+    var isSSE: Bool { base.isSSE }
+    var isComplete: Bool { base.isComplete }
+    var errorMessage: String? { base.errorMessage }
+    func token(from line: String) -> String? { base.token(from: line) }
+}
+
 // Keep bytes intact until a complete line arrives; UTF-8 can span network chunks.
 struct StreamDecoder {
     let isSSE: Bool
@@ -57,12 +67,16 @@ struct StreamDecoder {
     }
 }
 
-struct OllamaStreamParser: StreamParser {
+final class OllamaStreamParser: StreamParser {
+    private(set) var errorMessage: String?
+    private(set) var isComplete = false
     var isSSE: Bool { false }
     func token(from line: String) -> String? {
         guard let d = line.data(using: .utf8),
               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
         else { return nil }
+        if let error = j["error"] as? String { errorMessage = error; isComplete = true; return nil }
+        if j["done"] as? Bool == true { isComplete = true }
         // /api/chat format
         if let msg = j["message"] as? [String: Any] { return msg["content"] as? String }
         // /api/generate fallback
@@ -70,14 +84,22 @@ struct OllamaStreamParser: StreamParser {
     }
 }
 
-struct AnthropicStreamParser: StreamParser {
+final class AnthropicStreamParser: StreamParser {
+    private(set) var errorMessage: String?
+    private(set) var isComplete = false
     func token(from line: String) -> String? {
         var s = line
         if s.hasPrefix("data:") { s = String(s.dropFirst(5)).trimmingCharacters(in: .whitespaces) }
         if s.isEmpty { return nil }
         guard let d = s.data(using: .utf8),
-              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              (j["type"] as? String) == "content_block_delta",
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        if j["type"] as? String == "error" {
+            errorMessage = (j["error"] as? [String: Any])?["message"] as? String ?? "The model provider reported a streaming error."
+            isComplete = true
+            return nil
+        }
+        if j["type"] as? String == "message_stop" { isComplete = true; return nil }
+        guard (j["type"] as? String) == "content_block_delta",
               let delta = j["delta"] as? [String: Any],
               (delta["type"] as? String) == "text_delta"
         else { return nil }
@@ -85,14 +107,22 @@ struct AnthropicStreamParser: StreamParser {
     }
 }
 
-struct OpenAIStreamParser: StreamParser {
+final class OpenAIStreamParser: StreamParser {
+    private(set) var errorMessage: String?
+    private(set) var isComplete = false
     func token(from line: String) -> String? {
         var s = line
         if s.hasPrefix("data:") { s = String(s.dropFirst(5)).trimmingCharacters(in: .whitespaces) }
-        if s == "[DONE]" || s.isEmpty { return nil }
+        if s == "[DONE]" { isComplete = true; return nil }
+        if s.isEmpty { return nil }
         guard let d = s.data(using: .utf8),
-              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let choices = j["choices"] as? [[String: Any]],
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        if let error = j["error"], !(error is NSNull) {
+            errorMessage = (error as? [String: Any])?["message"] as? String ?? (error as? String) ?? "The model provider reported a streaming error."
+            isComplete = true
+            return nil
+        }
+        guard let choices = j["choices"] as? [[String: Any]],
               let delta = choices.first?["delta"] as? [String: Any]
         else { return nil }
         if let content = delta["content"] as? String, !content.isEmpty { return content }

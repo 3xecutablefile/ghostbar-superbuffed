@@ -527,8 +527,6 @@ enum AttachmentPayload {
         if provider == .responses {
             body["input"] = converted
             body["store"] = false
-            body["tools"] = [["type": "web_search"]]
-            body["tool_choice"] = "required"
         } else if provider == .anthropic {
             body["messages"] = converted.filter { $0["role"] as? String != "system" }
             let system = messages.filter { $0.role == "system" }.map(\.content).joined(separator: "\n\n")

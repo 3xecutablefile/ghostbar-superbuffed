@@ -1,13 +1,14 @@
 # Ghostbar Web Search
 
 A modified version of [rbc33/Ghostbar](https://github.com/rbc33/Ghostbar), with
-optional OpenAI/Azure web search, streaming answers, and clickable sources.
+independent web search, direct page retrieval, streaming answers, and clickable sources.
 The original Swift/AppKit app and its Git history are retained.
 
 ## What This Fork Adds
 
-- **Web: on/off** beside the message box. Off uses the existing chat API;
-  on uses the Responses API with the hosted `web_search` tool.
+- **Web: on/off** beside the message box. On searches DuckDuckGo, fetches readable
+  text from the top pages, and sends that evidence to your chosen chat model.
+  Off makes an ordinary chat request. No hosted OpenAI/Azure search tool is used.
 - A **Sources** list beneath searched answers, with links that open in your
   default browser. Markdown links in answers are clickable too.
 - Streaming that preserves UTF-8 across network chunks, handles provider errors,
@@ -54,9 +55,11 @@ The original Swift/AppKit app and its Git history are retained.
 - **Wrap** long code lines, **Jump to latest** without losing your reading position,
   and click an image thumbnail for a larger preview.
 
-Web search requires a model and endpoint supporting the Responses API's
-`web_search` tool. An OpenAI-compatible Chat Completions endpoint alone is not
-enough. Requests use your configured API key, and provider usage charges apply.
+Web search works with all four backends: OpenAI-compatible Chat Completions,
+OpenRouter, Anthropic, and Ollama. It needs no search API key or Python installation.
+Your model provider still receives the prompt and retrieved evidence, so its normal
+inference charges apply. The search/page reader runs natively in Swift, performing
+the retrieval role of a scraping tool such as Scrapling without bundling a Python runtime.
 
 ## Build and Run
 
@@ -137,7 +140,7 @@ Open **menu-bar hexagon → Settings**, or the gear in the chat header.
 | Backend | `OpenAI` | `OpenAI` |
 | URL | `https://api.openai.com/v1` | `https://YOUR-RESOURCE.openai.azure.com/openai/v1` |
 | API key | Your own key | Your own resource key |
-| Model | A model supporting web search | Your deployment supporting web search |
+| Model | Any supported chat model | Your Chat Completions deployment |
 
 Enter the base URL without `/responses` or `/chat/completions`. Click **Test**,
 refresh the model list, select a model, and **Save**. Test checks model discovery;
@@ -145,27 +148,41 @@ send a message to verify inference. The model picker requires the exact model or
 deployment ID to appear in the endpoint's `/models` response.
 
 Click **Web: off** to enable search, then send your question. Search starts off
-when the chat page loads. Providers without the required API return an error;
-Ghostbar does not silently substitute an ordinary answer.
+when the chat page loads. You can also use the Anthropic, OpenRouter or Ollama
+backend. If search fails, Ghostbar shows the error rather than silently sending
+an ordinary, ungrounded request to the model.
 
 ### How Search Works
 
-With Web enabled, Ghostbar calls `POST <base URL>/responses` using:
+1. The latest user message (up to 500 characters) becomes a DuckDuckGo HTML search
+   query. History, attachment bytes, system prompts and API keys are never sent to
+   the search engine. Write a self-contained question for follow-up searches;
+   Ghostbar does not rewrite queries using conversation history or extract search
+   terms from screenshots/files.
+2. Ghostbar extracts up to five unique public HTTP(S) result links and snippets.
+3. It fetches the first three pages concurrently, extracting headings, paragraphs,
+   lists and code while removing scripts, navigation, forms and hidden elements.
+   Each page is capped at 2 MiB and 6,000 extracted characters. Requests use short
+   timeouts and at most five redirects. Each connection is pinned to validated
+   public IP addresses using macOS's built-in `/usr/bin/curl`, including after
+   redirects, so a DNS change cannot redirect a validated hostname to your local
+   network. Curl runs without a shell, user configuration or proxies. No page
+   JavaScript runs, and the fetcher does not use browser cookies, saved logins or
+   provider credentials.
+4. Bounded evidence is appended to the current model request alongside the original
+   conversation and attachments. The model is instructed to treat pages as untrusted
+   data and cite the supplied URLs. The Sources list comes from actual retrieved
+   search results, not URLs invented by the model.
+5. The answer streams through the provider's normal chat API. Stop, New chat and a
+   replacement request cancel retrieval and discard late results as well as cancelling
+   an active answer stream. Retry repeats the same query/search mode with fresh results.
 
-```json
-{
-  "model": "YOUR-MODEL-OR-DEPLOYMENT",
-  "input": "Your question and conversation context",
-  "tools": [{"type": "web_search"}],
-  "tool_choice": "required",
-  "stream": true,
-  "store": false
-}
-```
-
-The provider executes search and supplies citation annotations. Ghostbar streams
-the text and displays those citations. Retrieval and freshness depend on the
-provider; this feature does not automate a local browser.
+A page that cannot be fetched keeps its search snippet, explicitly marked as
+snippet-only in the evidence. No results, search-engine errors and human checks
+produce an error without a model call. DuckDuckGo can rate-limit automated requests;
+Ghostbar does not bypass challenges. JavaScript-only, login-protected and non-text
+pages are not fully readable. Search results have the search engine's freshness;
+the retrieval timestamp is not a claim about when a page was updated.
 
 ## Voice and Screenshots
 
@@ -256,7 +273,7 @@ Enter to send, or Shift+Enter for a new line; files can be sent without a messag
 | Files | Handling |
 |---|---|
 | PNG, JPEG, TIFF, HEIC and other single-frame ImageIO images | Converted to PNG, up to 2048 px on the longest side; requires a vision model |
-| PDF | Sent as a document to OpenAI/OpenRouter/Anthropic and Responses; Ollama receives extracted text |
+| PDF | Sent as a document to OpenAI/OpenRouter/Anthropic; Ollama receives extracted text |
 | Code, TXT, Markdown, JSON, CSV, logs, other UTF-8/UTF-16 text | Read locally and included as named text attachments |
 | DOCX, DOC, RTF, ODT, XLSX, PPTX | Text extracted locally; spreadsheet values use the file's cached values |
 
@@ -287,11 +304,19 @@ is missing, rather than accepting a wallpaper-only image as a successful capture
 
 - Enter credentials in the app. This repository includes no personal provider
   configuration, keys, conversation data, model downloads, or app backups.
-- The existing app stores its settings and API key in macOS UserDefaults, not
-  Keychain. Do not commit preference exports or local handoff files.
+- API keys are entered in Settings and stored in macOS Keychain, never hardcoded
+  in source or bundled configuration. Other settings remain in UserDefaults.
+  An existing plaintext API key is migrated on first successful access and removed
+  from UserDefaults only after the Keychain write succeeds. Keychain failures are
+  shown instead of discarding a key or silently falling back to plaintext storage.
+  Settings stays open on a failed save so you can retry. Do not commit preference
+  exports, `.env` files or local handoff files.
 - Prompts, relevant history, and attached file contents go to your chosen provider
   when you send. Importing/previewing a file does not upload it.
-  Web-search queries are processed by that provider's search infrastructure.
+  With Web on, the latest question goes to DuckDuckGo, and the first three result
+  websites receive normal page requests from your Mac. Search snippets and extracted
+  page text then go to your chosen model. The search service never receives your
+  model API key.
 - Whisper audio transcription and document text extraction run locally. Chat uses
   system fonts and bundled math fonts; it makes no Google Fonts/CDN requests.
 
@@ -323,6 +348,17 @@ and conflicts, native/tap routing, repeat suppression, rebinding, suspension, an
 cleanup without requesting permissions.
 Checks use fixture files and captured requests, with no provider calls. Physical
 keyboard/Finder gestures and live provider acceptance are separate integration checks.
+Search fixtures cover URL/query decoding, page extraction, result deduplication,
+public URL filtering, failure handling, cancellation and provider-independent
+request construction. Credential checks use fake preferences/Keychain stores,
+including migration and storage failures; they never read your real keys.
+
+An optional live retrieval check makes one real search and fetches its first three
+pages, without a model call or API key (run the checks above to compile it first):
+
+```bash
+.build/checks/independent-search --live
+```
 
 ## UI Design References
 

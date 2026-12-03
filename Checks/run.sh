@@ -3,6 +3,10 @@
 set -euo pipefail
 mkdir -p .build/checks
 target="$(uname -m)-apple-macosx13.0"
+swiftc -target "$target" Sources/Ghostbar/Services/WebSearch.swift Checks/IndependentSearchCheck.swift -o .build/checks/independent-search
+.build/checks/independent-search
+swiftc -target "$target" Sources/Ghostbar/Config/BackendConfig.swift Checks/BackendCredentialCheck.swift -o .build/checks/backend-credentials
+.build/checks/backend-credentials
 swiftc -target "$target" Sources/Ghostbar/Config/RecordingShortcut.swift \
   Sources/Ghostbar/App/NativeGlobalHotKey.swift Sources/Ghostbar/App/GlobalHotKey.swift \
   Checks/GlobalHotKeyCheck.swift -o .build/checks/global-hotkey
@@ -15,7 +19,7 @@ swiftc -target "$target" Sources/Ghostbar/Streaming/StreamParsers.swift \
 swiftc -target "$target" Sources/Ghostbar/WebView/ChatAttachment.swift Checks/AttachmentCheck.swift -o .build/checks/attachments
 .build/checks/attachments
 # Each subdirectory contains library code; the app's main.swift is at the root.
-swiftc -target "$target" Sources/Ghostbar/*/*.swift Checks/AttachmentBridgeCheck.swift -o .build/checks/attachment-bridge
+swiftc -target "$target" Sources/Ghostbar/*/*.swift Checks/BackendFixture.swift Checks/AttachmentBridgeCheck.swift -o .build/checks/attachment-bridge
 .build/checks/attachment-bridge
-swiftc -target "$target" Sources/Ghostbar/*/*.swift Checks/WindowUICheck.swift -o .build/checks/window-ui
+swiftc -target "$target" Sources/Ghostbar/*/*.swift Checks/BackendFixture.swift Checks/WindowUICheck.swift -o .build/checks/window-ui
 .build/checks/window-ui "$@"
