@@ -1,12 +1,18 @@
 #!/bin/bash
-# Bash / macOS; run from the repository root. No provider credentials or network needed.
+# Bash / macOS; run from the repository root. Offline checks after dependency preparation; no provider credentials.
 set -euo pipefail
 mkdir -p .build/checks
+python3 scripts/prepare_scrapling.py
+python3 Checks/ScraplingCheck.py
 target="$(uname -m)-apple-macosx13.0"
-swiftc -target "$target" Sources/Ghostbar/Services/WebSearch.swift Checks/IndependentSearchCheck.swift -o .build/checks/independent-search
+swiftc -target "$target" Sources/Ghostbar/Services/WebSearch.swift Sources/Ghostbar/Services/ScraplingBridge.swift Checks/IndependentSearchCheck.swift -o .build/checks/independent-search
 .build/checks/independent-search
-swiftc -target "$target" Sources/Ghostbar/Config/BackendConfig.swift Checks/BackendCredentialCheck.swift -o .build/checks/backend-credentials
+swiftc -target "$target" Sources/Ghostbar/Config/BackendConfig.swift Sources/Ghostbar/Config/OpenCodeConfiguration.swift Checks/BackendCredentialCheck.swift -o .build/checks/backend-credentials
 .build/checks/backend-credentials
+swiftc -target "$target" Sources/Ghostbar/Config/BackendConfig.swift Sources/Ghostbar/Config/OpenCodeConfiguration.swift \
+  Sources/Ghostbar/WebView/ChatAttachment.swift Sources/Ghostbar/Services/OpenCodeService.swift \
+  Checks/OpenCodeCheck.swift -o .build/checks/opencode
+.build/checks/opencode
 swiftc -target "$target" Sources/Ghostbar/Config/RecordingShortcut.swift \
   Sources/Ghostbar/App/NativeGlobalHotKey.swift Sources/Ghostbar/App/GlobalHotKey.swift \
   Checks/GlobalHotKeyCheck.swift -o .build/checks/global-hotkey

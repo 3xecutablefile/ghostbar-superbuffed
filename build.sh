@@ -56,6 +56,9 @@ chmod 755 "$APP/Contents/MacOS/Ghostbar"
 xcrun lipo "$APP/Contents/MacOS/Ghostbar" -verify_arch arm64 x86_64
 xcrun vtool -show-build "$APP/Contents/MacOS/Ghostbar"
 
+# Each release contains a relocatable Python/Scrapling runtime for both CPUs.
+python3 scripts/prepare_scrapling.py --arch arm64 --arch x86_64 --destination "$APP/Contents/Resources/ScraplingRuntime"
+
 # Generate the icon from the tracked image; never copy an installed app or its settings.
 mkdir -p "$WORK/Ghostbar.iconset"
 for size in 16 32 128 256 512; do
@@ -93,6 +96,20 @@ if [[ "$SIGNING_MODE" == notarized ]]; then
 else
   sign_args+=(--timestamp=none)
 fi
+# Sign embedded interpreters/extensions inside-out before sealing the app bundle.
+python3 - "$APP/Contents/Resources/ScraplingRuntime" "${sign_args[@]}" <<'PY'
+import os, pathlib, subprocess, sys
+magic = {b'\xfe\xed\xfa\xce', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca', b'\xca\xfe\xba\xbf', b'\xbf\xba\xfe\xca'}
+# Ad-hoc helpers have no Team ID; hardened library validation would reject their extensions.
+runtime_options = ['--options', 'runtime'] if os.environ['SIGNING_MODE'] == 'notarized' else []
+for path in sorted(pathlib.Path(sys.argv[1]).rglob('*')):
+    if not path.is_file() or path.is_symlink():
+        continue
+    with path.open('rb') as stream:
+        is_macho = stream.read(4) in magic
+    if is_macho:
+        subprocess.run(['codesign', *sys.argv[2:], *runtime_options, str(path)], check=True)
+PY
 codesign "${sign_args[@]}" --options runtime --entitlements "$WORK/entitlements.plist" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 ln -s /Applications "$WORK/stage/Applications"
@@ -124,6 +141,7 @@ codesign --verify --deep --strict --verbose=2 "$MOUNTED/Ghostbar.app"
 xcrun lipo "$MOUNTED/Ghostbar.app/Contents/MacOS/Ghostbar" -verify_arch arm64 x86_64
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$MOUNTED/Ghostbar.app/Contents/Info.plist")" == "$VERSION" ]]
 diff -qr "$APP/Contents/Resources/Ghostbar_Ghostbar.bundle" "$MOUNTED/Ghostbar.app/Contents/Resources/Ghostbar_Ghostbar.bundle"
+python3 scripts/check_scrapling_bundle.py "$MOUNTED/Ghostbar.app"
 hdiutil detach "$MOUNTED" -quiet
 MOUNTED=""
 
@@ -146,7 +164,9 @@ signing = ('Developer ID signed, accepted by Apple notarization, and stapled.' i
     f'<!-- ghostbar-release:{metadata["source_commit"]} -->\n'
     f'# Ghostbar {os.environ["VERSION"]}\n\n'
     'Universal DMG for Apple Silicon and Intel, targeting macOS 13+.\n\n'
-    '- Optional web search with clickable citations.\n'
+    '- Independent web search with bundled Scrapling extraction and clickable sources.\n'
+    '- OpenCode model discovery alongside custom endpoints and manual model IDs.\n'
+    '- API keys stored in macOS Keychain.\n'
     '- Saved Pin toggle and a non-activating overlay that preserves the current app on opening.\n'
     '- Clear Screen Recording permission guidance.\n\n'
     f'## Signing\n{signing}\n\n'

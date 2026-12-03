@@ -1,0 +1,10 @@
+# Scrapling's parser-only distribution, pinned for CPython 3.12 / macOS 13+.
+# Both Intel and Apple Silicon wheel hashes are allowed; no fetcher/browser extras.
+scrapling==0.5.2 --hash=sha256:b5a6b5fb98d8c61e60af69ebc7d420dbffcd7c5ea94f2a81491333f57c6a6bda
+cssselect==1.6.0 --hash=sha256:6df6eab9b264c0f2092a6e386b33610e1684a25e27925ecebe25e3d97cbf3525
+lxml==6.2.1 --hash=sha256:55b9e8ce2531603df4e7e82b2b9a8a9bbd76280cc690e305833e639e0824d85e --hash=sha256:ef22a4a644eb6beb0aa0922baf36b691aedac9e1ecff33c6af99a7ff8d44674e
+orjson==3.13.0 --hash=sha256:fb8644dc6d705e1269ed2842bf4dbe2b4e50d670de503bf79d5cef3a5148a4c7
+tld==0.13.2 --hash=sha256:9b8fdbdb880e7ba65b216a4937f2c94c49a7226723783d5838fc958ac76f4e0c
+typing_extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+w3lib==2.6.0 --hash=sha256:e62ce6b7f845b5e8588223d44e64990673a0fefd6815d6b3f2e6d39bf9ef308c
+frostwork==0.2.2 --hash=sha256:67c5a59aeb88ab27d9381503903ac559abb4f6138e97069af2cf17e03179dfe3 --hash=sha256:9bbb7014559b8773271866321f5dd89f36a29c4a90547df080f0013653fd33a3

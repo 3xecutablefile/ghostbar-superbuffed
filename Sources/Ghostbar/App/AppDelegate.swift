@@ -30,7 +30,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--show-chat") { toggleChat() }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { globalHotKey?.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        globalHotKey?.stop()
+        chatWindow?.webView.cancelResponse()
+        OpenCodeProcess.cancelAll()
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if sender.modalWindow != nil { sender.abortModal() }
@@ -307,6 +311,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return label
         }
 
+        let sourcePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        sourcePopup.addItems(withTitles: ["OpenCode", "Custom"])
+        sourcePopup.selectItem(at: cfg.source == .openCode ? 0 : 1)
+        let sourceRow = formRow("Providers", controls: [sourcePopup])
+        let sourceHint = helpText("OpenCode uses all its connected models and existing sign-ins. Custom accepts your own endpoint, API type, key, and model ID.")
+
         let backendPopup = NSPopUpButton(frame: .zero, pullsDown: false)
         backendPopup.addItems(withTitles: presets.map(\.label))
         backendPopup.selectItem(at: selectedIdx)
@@ -324,12 +334,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             weak var hintField: NSTextField?
             weak var backendPopup: NSPopUpButton?
             var presets: [Preset] = []
+            var changed: (() -> Void)?
             @objc func handle() {
                 let idx = backendPopup?.indexOfSelectedItem ?? 0
                 guard idx < presets.count else { return }
                 let p = presets[idx]
                 if !p.url.isEmpty { urlField?.stringValue = p.url }
                 hintField?.stringValue = p.hint
+                changed?()
             }
         }
         let bpHandler = BackendPopupHandler()
@@ -345,27 +357,80 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keyField.stringValue = cfg.apiKey
         keyField.placeholderString = "Optional"
         let keyRow = formRow("API key", controls: [keyField])
+        let manualModelField = NSTextField()
+        manualModelField.stringValue = cfg.manualModel
+        manualModelField.placeholderString = "Optional — use when /models is unavailable"
+        let manualModelRow = formRow("Model ID", controls: [manualModelField])
+        let openCodeModelField = NSTextField()
+        openCodeModelField.stringValue = UserDefaults.standard.string(forKey: "openCodeModelOverride") ?? ""
+        openCodeModelField.placeholderString = "Optional — provider/model#variant"
+        let openCodeModelRow = formRow("Exact model", controls: [openCodeModelField])
 
-        class BackendTestHandler: NSObject {
+        // UI state is only accessed on the main run loop. Detached discovery carries a weak
+        // reference back to that loop; it must not queue behind the modal's main-queue block.
+        class BackendTestHandler: NSObject, @unchecked Sendable {
             weak var urlField: NSTextField?
             weak var keyField: NSSecureTextField?
             weak var backendPopup: NSPopUpButton?
             weak var statusLbl: NSTextField?
             weak var refreshBtn: NSButton?
+            weak var sourcePopup: NSPopUpButton?
+            weak var manualModelField: NSTextField?
+            var credentialDraft: BackendCredentialDraft?
             var modelPicker: PrivateDropdown?
             var presets: [Preset] = []
             var refreshID = UUID()
+            var openCodeTask: Task<Void, Never>?
+            var networkTask: URLSessionDataTask?
+            var isOpenCode: Bool { sourcePopup?.indexOfSelectedItem == 0 }
 
             var currentType: BackendType {
                 let idx = backendPopup?.indexOfSelectedItem ?? 0
                 return idx < presets.count ? presets[idx].type : .ollama
             }
 
+            func invalidateRequests() {
+                refreshID = UUID()
+                networkTask?.cancel()
+                networkTask = nil
+                openCodeTask?.cancel()
+                refreshBtn?.isEnabled = true
+            }
+
+            func providerChanged() {
+                guard credentialDraft?.changeProvider(type: currentType, url: urlField?.stringValue ?? "") == true else { return }
+                // Clear before any request can observe a new endpoint paired with the old key.
+                keyField?.stringValue = ""
+                manualModelField?.stringValue = ""
+                invalidateRequests()
+                modelPicker?.items = []
+                modelPicker?.selected = ""
+                modelPicker?.emptyMessage = "Provider changed — enter its key, then Refresh."
+                statusLbl?.stringValue = "Provider changed. Enter its API key if required, then Refresh."
+                statusLbl?.textColor = .secondaryLabelColor
+            }
+
+            func resolveKey() throws -> String {
+                providerChanged() // Also protect requests/save if URL editing has not ended yet.
+                guard let credentialDraft else { throw OpenCodeError("The provider settings are unavailable.") }
+                let key = try credentialDraft.resolveKey(entered: keyField?.stringValue ?? "") {
+                    try BackendConfig.storage.loadCustom().apiKey
+                }
+                keyField?.stringValue = key
+                return key
+            }
+
             @objc func test() {
+                if isOpenCode { refresh(); return }
                 guard let url = urlField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
                       let status = statusLbl else { return }
                 let isOllama = currentType == .ollama
-                let apiKey   = keyField?.stringValue ?? ""
+                let apiKey: String
+                do { apiKey = try resolveKey() }
+                catch { status.stringValue = error.localizedDescription; status.textColor = .systemRed; return }
+                invalidateRequests()
+                let requestID = refreshID
+                let hasManualModel = !(manualModelField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
                 status.textColor   = .secondaryLabelColor
                 status.stringValue = "Testing…"
                 let endpoint = isOllama ? "\(url)/api/tags" : "\(url)/models"
@@ -373,19 +438,29 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     status.stringValue = "✗ Invalid URL"; status.textColor = .systemRed; return
                 }
                 var req = URLRequest(url: reqURL, timeoutInterval: 5)
-                if !apiKey.isEmpty { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
-                URLSession.shared.dataTask(with: req) { _, response, error in
-                    RunLoop.main.perform(inModes: [.common]) {
+                if currentType == .anthropic {
+                    req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+                    req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+                } else if !apiKey.isEmpty { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
+                networkTask = URLSession.shared.dataTask(with: req) { [weak self] _, response, error in
+                    RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                        guard let self, self.refreshID == requestID, !self.isOpenCode else { return }
                         if let e = error {
                             status.stringValue = "✗ \(e.localizedDescription)"; status.textColor = .systemRed
                         } else if let http = response as? HTTPURLResponse, http.statusCode < 300 {
                             status.stringValue = "✓ Connected"; status.textColor = .systemGreen
                         } else {
                             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                            status.stringValue = "✗ HTTP \(code)"; status.textColor = .systemRed
+                            if hasManualModel && [404, 405, 501].contains(code) {
+                                status.stringValue = "Model discovery unsupported (HTTP \(code)). Your manual model ID can still be used; inference was not tested."
+                                status.textColor = .secondaryLabelColor
+                            } else {
+                                status.stringValue = "✗ HTTP \(code)"; status.textColor = .systemRed
+                            }
                         }
                     }
-                }.resume()
+                }
+                networkTask?.resume()
             }
 
             @objc func refresh() {
@@ -393,12 +468,42 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       let picker = modelPicker else { return }
                 let backend  = currentType
                 let isOllama = backend == .ollama
-                let apiKey   = keyField?.stringValue ?? ""
+                let apiKey: String
+                do { apiKey = isOpenCode ? "" : try resolveKey() }
+                catch { statusLbl?.stringValue = error.localizedDescription; statusLbl?.textColor = .systemRed; return }
+                invalidateRequests()
                 let requestID = UUID()
                 refreshID = requestID
+                openCodeTask?.cancel()
                 refreshBtn?.isEnabled = false
                 picker.emptyMessage = "Loading models…"
                 picker.items = []
+                if isOpenCode {
+                    statusLbl?.stringValue = "Reading OpenCode models…"
+                    openCodeTask = Task.detached(priority: .userInitiated) { [weak self] in
+                        let result: Result<[String], Error>
+                        do { result = .success(try await OpenCodeService().models()) }
+                        catch { result = .failure(error) }
+                        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                            guard let self, self.refreshID == requestID, self.isOpenCode,
+                                  let picker = self.modelPicker else { return }
+                            self.refreshBtn?.isEnabled = true
+                            switch result {
+                            case .success(let names):
+                                picker.items = OpenCodeConfiguration.includingSavedVariant(picker.selected, in: names)
+                                picker.emptyMessage = "No OpenCode models found"
+                                if picker.selected.isEmpty { picker.selected = names.first ?? "" }
+                                self.statusLbl?.stringValue = "✓ \(names.count) OpenCode models available"
+                                self.statusLbl?.textColor = .secondaryLabelColor
+                            case .failure(let error):
+                                picker.emptyMessage = "Could not load OpenCode models. Try Refresh."
+                                self.statusLbl?.stringValue = error.localizedDescription
+                                self.statusLbl?.textColor = .systemRed
+                            }
+                        }
+                    }
+                    return
+                }
                 let endpoint = isOllama ? "\(url)/api/tags" : "\(url)/models"
                 guard let reqURL = URL(string: endpoint) else {
                     picker.emptyMessage = "Invalid URL"
@@ -412,7 +517,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 } else if !apiKey.isEmpty {
                     req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
                 }
-                URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+                networkTask = URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
                     var names: [String] = []
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     if let data = data, (200..<300).contains(status) {
@@ -431,7 +536,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     RunLoop.main.perform(inModes: [.common]) { [weak self] in
                         guard let self, self.refreshID == requestID else { return }
                         self.refreshBtn?.isEnabled = true
-                        guard self.currentType == backend,
+                        guard !self.isOpenCode, self.currentType == backend,
                               self.urlField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == url,
                               self.keyField?.stringValue == apiKey else {
                             picker.emptyMessage = "Provider changed — refresh models."
@@ -440,10 +545,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         }
                         picker.emptyMessage = error != nil ? "Could not load models. Try Refresh." :
                             !(200..<300).contains(status) ? "Could not load models (HTTP \(status))." : "No models found"
-                        picker.items = Array(Set(names.filter { !$0.isEmpty && $0.utf8.count <= 1024 })).sorted()
+                        let manual = self.manualModelField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        picker.items = Array(Set((names + [manual]).filter { !$0.isEmpty && $0.utf8.count <= 1024 })).sorted()
                         if picker.selected.isEmpty, let first = picker.items.first { picker.selected = first }
                     }
-                }.resume()
+                }
+                networkTask?.resume()
             }
         }
 
@@ -461,7 +568,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         testRow.addArrangedSubview(statusLbl)
 
         let modelPicker = PrivateDropdown()
-        modelPicker.selected = UserDefaults.standard.string(forKey: "selectedModel") ?? ""
+        modelPicker.selected = UserDefaults.standard.string(forKey: cfg.selectedModelKey) ?? ""
         let refreshBtn = NSButton(title: "", target: nil, action: nil)
         refreshBtn.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh models")
         refreshBtn.bezelStyle = .rounded
@@ -479,12 +586,52 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         testHandler.modelPicker  = modelPicker
         testHandler.refreshBtn   = refreshBtn
         testHandler.presets      = presets
+        testHandler.sourcePopup  = sourcePopup
+        testHandler.manualModelField = manualModelField
+        testHandler.credentialDraft = BackendCredentialDraft(config: cfg)
+        bpHandler.changed = { [weak testHandler] in testHandler?.providerChanged() }
+        class URLChangeHandler: NSObject, NSTextFieldDelegate {
+            var changed: (() -> Void)?
+            func controlTextDidChange(_ notification: Notification) { changed?() }
+        }
+        let urlChangeHandler = URLChangeHandler()
+        urlChangeHandler.changed = { [weak testHandler] in testHandler?.providerChanged() }
+        urlField.delegate = urlChangeHandler
+        objc_setAssociatedObject(stack, "urlChangeHandler", urlChangeHandler, .OBJC_ASSOCIATION_RETAIN)
         objc_setAssociatedObject(stack, "testHandler", testHandler, .OBJC_ASSOCIATION_RETAIN)
         testBtn.target    = testHandler
         testBtn.action    = #selector(BackendTestHandler.test)
         refreshBtn.target = testHandler
         refreshBtn.action = #selector(BackendTestHandler.refresh)
-        testHandler.refresh()
+        class SourceHandler: NSObject {
+            var changed: (() -> Void)?
+            @objc func handle() { changed?() }
+        }
+        let sourceHandler = SourceHandler()
+        sourceHandler.changed = {
+            let custom = sourcePopup.indexOfSelectedItem == 1
+            testHandler.invalidateRequests()
+            for control in [backendPopup as NSControl, urlField, keyField, manualModelField] { control.isEnabled = custom }
+            openCodeModelField.isEnabled = !custom
+            modelPicker.items = []
+            modelPicker.emptyMessage = "Refresh models"
+            modelPicker.selected = custom && testHandler.credentialDraft?.hasChangedProvider == true ? ""
+                : (UserDefaults.standard.string(forKey: custom ? "selectedModel" : "openCodeSelectedModel") ?? "")
+            if custom {
+                do {
+                    _ = try testHandler.resolveKey()
+                } catch {
+                    statusLbl.stringValue = error.localizedDescription
+                    statusLbl.textColor = .systemRed
+                    return
+                }
+            }
+            testHandler.refresh()
+        }
+        sourcePopup.target = sourceHandler
+        sourcePopup.action = #selector(SourceHandler.handle)
+        objc_setAssociatedObject(stack, "sourceHandler", sourceHandler, .OBJC_ASSOCIATION_RETAIN)
+        sourceHandler.handle()
 
         let recorder = ShortcutRecorder(storagePrefix: "shortcut", defaultShortcut: .default)
         recorder.onChange = { [weak self] _ in self?.chatWindow?.webView.sendShortcut() }
@@ -593,7 +740,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shotScroll.widthAnchor.constraint(equalTo: shotRow.widthAnchor).isActive = true
 
         addSection("Connection", separated: false)
-        for view in [backendRow, urlRow, hint, keyRow, testRow, modelsRow] { addFormView(view) }
+        for view in [sourceRow, sourceHint, backendRow, urlRow, hint, keyRow, manualModelRow, openCodeModelRow, testRow, modelsRow] { addFormView(view) }
         addSection("Shortcuts")
         for view in [shortcutRow, shortcutHint, captureRow, captureHint, toggleRow, toggleHint] { addFormView(view) }
         for row in [shortcutRow, captureRow, toggleRow] { stack.setCustomSpacing(4, after: row) }
@@ -625,14 +772,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         btnHandler.onSave = {
             let idx = backendPopup.indexOfSelectedItem
             let preset = idx < presets.count ? presets[idx] : presets[0]
+            if sourcePopup.indexOfSelectedItem == 1 { testHandler.providerChanged() }
             var newCfg = BackendConfig(
                 type: preset.type,
                 url: urlField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
-                apiKey: keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                apiKey: keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                source: sourcePopup.indexOfSelectedItem == 0 ? .openCode : .custom,
+                manualModel: manualModelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             )
             if newCfg.url.isEmpty { newCfg.url = preset.url }
             do {
+                if newCfg.source == .custom { newCfg.apiKey = try testHandler.resolveKey() }
+                guard newCfg.manualModel.utf8.count <= 1024 else { throw OpenCodeError("The model ID must be at most 1024 bytes.") }
+                let selected = newCfg.source == .openCode
+                    ? try OpenCodeConfiguration.selectedModel(override: openCodeModelField.stringValue, picked: modelPicker.selected)
+                    : (!newCfg.manualModel.isEmpty ? newCfg.manualModel : modelPicker.selected)
                 try BackendConfig.save(newCfg)
+                if newCfg.source == .openCode {
+                    UserDefaults.standard.set(openCodeModelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "openCodeModelOverride")
+                }
+                if !selected.isEmpty { UserDefaults.standard.set(selected, forKey: newCfg.selectedModelKey) }
                 saved = true
                 NSApp.stopModal()
             } catch {
@@ -712,7 +871,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             btnRow.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
         ])
         // Keep the footer in the key loop regardless of scroll position.
-        let keyViews: [NSView] = [backendPopup, urlField, keyField, testBtn, modelPicker.button,
+        let keyViews: [NSView] = [sourcePopup, backendPopup, urlField, keyField, manualModelField, openCodeModelField, testBtn, modelPicker.button,
                                   refreshBtn, sysTextView, shotDefaultBtn, shotTextView, cancelBtn, saveBtn]
         panel.autorecalculatesKeyViewLoop = false
         for (index, view) in keyViews.enumerated() {
@@ -725,12 +884,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.runModal(for: panel)
         panel.orderOut(nil)
         modelPicker.close()
+        testHandler.invalidateRequests()
         NSApp.activate(ignoringOtherApps: true)
 
         if saved {
-            if !modelPicker.selected.isEmpty {
-                UserDefaults.standard.set(modelPicker.selected, forKey: "selectedModel")
-            }
             let sysPrompt = sysTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
             UserDefaults.standard.set(sysPrompt.isEmpty ? nil : sysPrompt, forKey: "systemPrompt")
             let shotPrompt = shotTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)

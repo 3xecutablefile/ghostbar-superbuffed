@@ -8,14 +8,62 @@ enum BackendType: String {
     case openrouter = "openrouter"
 }
 
+enum BackendSource: String { case openCode, custom }
+
+// In-memory Settings state. Provider changes never read or write saved credentials.
+final class BackendCredentialDraft {
+    private var type: BackendType
+    private var endpoint: String
+    private var hasLoadedKey: Bool
+    private(set) var hasChangedProvider = false
+
+    init(config: BackendConfig) {
+        type = config.type
+        endpoint = Self.normalized(config.url)
+        hasLoadedKey = config.source == .custom
+    }
+
+    private static func normalized(_ url: String) -> String {
+        url.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    // A true result requires the caller to clear the visible key before any new request.
+    func changeProvider(type: BackendType, url: String) -> Bool {
+        let endpoint = Self.normalized(url)
+        guard type != self.type || endpoint != self.endpoint else { return false }
+        self.type = type
+        self.endpoint = endpoint
+        hasChangedProvider = true
+        hasLoadedKey = true // A new endpoint starts explicitly empty; never reuse the old stored key.
+        return true
+    }
+
+    func resolveKey(entered: String, loadSaved: () throws -> String) throws -> String {
+        let entered = entered.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !entered.isEmpty {
+            hasLoadedKey = true
+            return entered // An explicit replacement wins even after a failed Keychain read.
+        }
+        if hasLoadedKey { return "" }
+        let saved = try loadSaved() // Failure leaves the unresolved state intact, preventing deletion.
+        hasLoadedKey = true
+        return saved
+    }
+}
+
 struct BackendConfig {
     var type:   BackendType
     var url:    String
     var apiKey: String
+    var source: BackendSource = .custom
+    var manualModel: String = ""
+
+    var selectedModelKey: String { source == .openCode ? "openCodeSelectedModel" : "selectedModel" }
 
     // Injectable so checks never need the user's preferences or Keychain.
     static var storage = BackendSettingsStore(preferences: UserDefaults.standard,
-                                              credentials: KeychainCredentialStore())
+                                              credentials: KeychainCredentialStore(),
+                                              openCodeAvailable: { OpenCodeInstallation.executable() != nil })
     static private(set) var credentialError: Error?
 
     static func load() throws -> BackendConfig {
@@ -128,26 +176,42 @@ final class BackendSettingsStore {
     private let preferences: BackendPreferences
     private let credentials: BackendCredentialStore
     private let lock = NSRecursiveLock()
+    private let openCodeAvailable: () -> Bool
 
-    init(preferences: BackendPreferences, credentials: BackendCredentialStore) {
+    init(preferences: BackendPreferences, credentials: BackendCredentialStore,
+         openCodeAvailable: @escaping () -> Bool = { false }) {
         self.preferences = preferences
         self.credentials = credentials
+        self.openCodeAvailable = openCodeAvailable
     }
 
     var nonSecretConfig: BackendConfig {
         lock.lock()
         defer { lock.unlock() }
+        let hasCustom = ["backendType", "backendURL", "backendAPIKey"].contains { preferences.string(forKey: $0) != nil }
+        let source = BackendSource(rawValue: preferences.string(forKey: "backendSource") ?? "")
+            ?? (!hasCustom && openCodeAvailable() ? .openCode : .custom)
         return BackendConfig(
             type: BackendType(rawValue: preferences.string(forKey: "backendType") ?? "") ?? .ollama,
             url: preferences.string(forKey: "backendURL") ?? "http://localhost:11434",
-            apiKey: ""
+            apiKey: "", source: source,
+            manualModel: preferences.string(forKey: "customManualModel") ?? ""
         )
     }
 
     func load() throws -> BackendConfig {
         lock.lock()
         defer { lock.unlock() }
+        let config = nonSecretConfig
+        guard config.source == .custom else { return config }
+        return try loadCustom()
+    }
+
+    func loadCustom() throws -> BackendConfig {
+        lock.lock()
+        defer { lock.unlock() }
         var config = nonSecretConfig
+        config.source = .custom
         let stored = try credentials.read()
         let legacy = preferences.string(forKey: "backendAPIKey")
         if let stored {
@@ -165,6 +229,11 @@ final class BackendSettingsStore {
     func save(_ config: BackendConfig) throws {
         lock.lock()
         defer { lock.unlock() }
+        if config.source == .openCode {
+            // Switching to the runtime never reads, replaces, or deletes a custom key.
+            preferences.set(config.source.rawValue, forKey: "backendSource")
+            return
+        }
         // Update the secret first so failed saves leave the selected backend intact.
         if config.apiKey.isEmpty {
             try credentials.delete()
@@ -174,5 +243,7 @@ final class BackendSettingsStore {
         preferences.removeObject(forKey: "backendAPIKey")
         preferences.set(config.type.rawValue, forKey: "backendType")
         preferences.set(config.url, forKey: "backendURL")
+        preferences.set(config.source.rawValue, forKey: "backendSource")
+        preferences.set(config.manualModel, forKey: "customManualModel")
     }
 }

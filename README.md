@@ -7,12 +7,12 @@ The original Swift/AppKit app and its Git history are retained.
 ## What This Fork Adds
 
 - **Web: on/off** beside the message box. On searches DuckDuckGo, fetches readable
-  text from the top pages, and sends that evidence to your chosen chat model.
+  text from the top pages using Scrapling, and sends that evidence to your chosen chat model.
   Off makes an ordinary chat request. No hosted OpenAI/Azure search tool is used.
 - A **Sources** list beneath searched answers, with links that open in your
   default browser. Markdown links in answers are clickable too.
 - Streaming that preserves UTF-8 across network chunks, handles provider errors,
-  and finishes on terminal Responses events.
+  and finishes on terminal provider events.
 - Cancellation and retry handling that keeps the original search mode.
 - A runnable regression check using the actual WKWebView.
 - A **Pin: on/off** control in the chat header. On keeps Ghostbar above ordinary
@@ -55,11 +55,12 @@ The original Swift/AppKit app and its Git history are retained.
 - **Wrap** long code lines, **Jump to latest** without losing your reading position,
   and click an image thumbnail for a larger preview.
 
-Web search works with all four backends: OpenAI-compatible Chat Completions,
-OpenRouter, Anthropic, and Ollama. It needs no search API key or Python installation.
+Web search works independently of the model provider. It needs no search API key
+or separate Python installation.
 Your model provider still receives the prompt and retrieved evidence, so its normal
-inference charges apply. The search/page reader runs natively in Swift, performing
-the retrieval role of a scraping tool such as Scrapling without bundling a Python runtime.
+inference charges apply. **Actual Scrapling 0.5.2** parses search results and extracts
+page text. The app includes isolated Python/Scrapling runtimes for Apple Silicon and
+Intel; it does not depend on system Python or install packages when you first search.
 
 ## Build and Run
 
@@ -135,8 +136,47 @@ Application certificate; the workflow cannot create those credentials.
 
 Open **menu-bar hexagon → Settings**, or the gear in the chat header.
 
+### OpenCode models
+
+Select **Providers → OpenCode**, refresh, and choose any model OpenCode makes
+available. Ghostbar asks your installed OpenCode for its model list, so configured
+providers, existing API-key connections and OAuth sign-ins are handled by OpenCode
+itself. Ghostbar does not copy those credentials or hardcode provider/model lists.
+Exact provider/model identities, nested model names and saved `#variant` suffixes
+are preserved. OpenCode and custom providers keep separate saved model selections.
+Use **Exact model** to enter a specific `provider/model#variant`, or leave it blank
+to use the model picker. Config overrides such as `OPENCODE_CONFIG`,
+`OPENCODE_CONFIG_DIR` and `OPENCODE_CONFIG_CONTENT` are applied consistently to
+discovery and inference when present in the app's environment. Otherwise OpenCode
+uses its normal global configuration and connections.
+
+This integration requires the installed **OpenCode v2 API**. A fresh Ghostbar setup
+prefers OpenCode when installed; existing custom provider settings remain selected
+until you change them. OpenCode is found in `~/.opencode/bin`, Homebrew locations
+or PATH. Discovery makes no inference calls; sending a chat uses the chosen
+provider's normal account and billing.
+
+Each response runs through a private, password-protected loopback OpenCode runtime.
+Ghostbar verifies a deny-all tool permission rule before sending a prompt: models
+answer chat questions but cannot run commands, modify files or invoke tools. The
+temporary chat session is removed afterward; Stop and quitting terminate only
+Ghostbar's own runtime. Existing OpenCode sessions are left alone. Incompatible
+runtimes fail before inference rather than falling back to an unprotected session.
+
+Conversation history is replayed as a role-labelled transcript. Text attachments
+are included with their original messages; images/PDFs use native OpenCode file
+attachments labelled by message number, with a **20 MB per-file** limit. Web mode
+uses the same independent search and Scrapling evidence as custom providers.
+
+### Custom endpoints
+
+Select **Providers → Custom** for the existing provider types and your own URL,
+API key and model. Keys entered here remain in macOS Keychain. Switching to
+OpenCode does not delete or replace a saved custom key.
+
 | Field | OpenAI | Azure OpenAI |
 |---|---|---|
+| Providers | `Custom` | `Custom` |
 | Backend | `OpenAI` | `OpenAI` |
 | URL | `https://api.openai.com/v1` | `https://YOUR-RESOURCE.openai.azure.com/openai/v1` |
 | API key | Your own key | Your own resource key |
@@ -144,8 +184,10 @@ Open **menu-bar hexagon → Settings**, or the gear in the chat header.
 
 Enter the base URL without `/responses` or `/chat/completions`. Click **Test**,
 refresh the model list, select a model, and **Save**. Test checks model discovery;
-send a message to verify inference. The model picker requires the exact model or
-deployment ID to appear in the endpoint's `/models` response.
+send a message to verify inference. Refresh discovers models from `/models` (or
+Ollama's `/api/tags`). Alternatively, enter an exact **Model ID** manually and Save;
+manual IDs work even when an endpoint does not implement model discovery. The
+manual ID takes precedence over the discovered model picker until you clear it.
 
 Click **Web: off** to enable search, then send your question. Search starts off
 when the chat page loads. You can also use the Anthropic, OpenRouter or Ollama
@@ -161,14 +203,16 @@ an ordinary, ungrounded request to the model.
    terms from screenshots/files.
 2. Ghostbar extracts up to five unique public HTTP(S) result links and snippets.
 3. It fetches the first three pages concurrently, extracting headings, paragraphs,
-   lists and code while removing scripts, navigation, forms and hidden elements.
+   lists and code with Scrapling while removing scripts, navigation, forms and hidden elements.
    Each page is capped at 2 MiB and 6,000 extracted characters. Requests use short
    timeouts and at most five redirects. Each connection is pinned to validated
    public IP addresses using macOS's built-in `/usr/bin/curl`, including after
    redirects, so a DNS change cannot redirect a validated hostname to your local
    network. Curl runs without a shell, user configuration or proxies. No page
    JavaScript runs, and the fetcher does not use browser cookies, saved logins or
-   provider credentials.
+   provider credentials. The downloaded HTML is passed to an isolated, bounded
+   Scrapling helper for CSS/XPath extraction. This uses Scrapling's parser package;
+   browser/stealth extras are not included.
 4. Bounded evidence is appended to the current model request alongside the original
    conversation and attachments. The model is instructed to treat pages as untrusted
    data and cite the supplied URLs. The Sources list comes from actual retrieved
@@ -311,6 +355,9 @@ is missing, rather than accepting a wallpaper-only image as a successful capture
   shown instead of discarding a key or silently falling back to plaintext storage.
   Settings stays open on a failed save so you can retry. Do not commit preference
   exports, `.env` files or local handoff files.
+- OpenCode mode uses OpenCode's own configuration and credential handling. It does
+  not read credentials into Ghostbar's settings, copy them to Keychain, or bundle
+  them in the app. Runtime passwords are generated per response and never logged.
 - Prompts, relevant history, and attached file contents go to your chosen provider
   when you send. Importing/previewing a file does not upload it.
   With Web on, the latest question goes to DuckDuckGo, and the first three result
@@ -325,6 +372,7 @@ is missing, rather than accepting a wallpaper-only image as a successful capture
 Run on macOS in a GUI session; no API key is needed for the regression check:
 
 ```bash
+python3 scripts/prepare_scrapling.py
 swift build -c release
 bash Checks/run.sh
 ```
@@ -352,6 +400,11 @@ Search fixtures cover URL/query decoding, page extraction, result deduplication,
 public URL filtering, failure handling, cancellation and provider-independent
 request construction. Credential checks use fake preferences/Keychain stores,
 including migration and storage failures; they never read your real keys.
+The first build/check downloads hash-pinned dependencies into `.build`; subsequent
+runs reuse them. Extraction checks execute the actual bundled Scrapling library.
+Universal DMG packaging also tests extraction from the signed, mounted installer
+without opening the app. Runtime provenance and licenses are documented in
+`Sources/Ghostbar/Resources/Scrapling/README.md`.
 
 An optional live retrieval check makes one real search and fetches its first three
 pages, without a model call or API key (run the checks above to compile it first):
@@ -359,6 +412,16 @@ pages, without a model call or API key (run the checks above to compile it first
 ```bash
 .build/checks/independent-search --live
 ```
+
+To check your installed OpenCode's actual model discovery without making a paid
+inference request:
+
+```bash
+.build/checks/opencode --live-discovery
+```
+
+OpenCode regression checks mock its process/API and cover model identity parsing,
+transcript and attachment conversion, tool-denial checks, streaming and cancellation.
 
 ## UI Design References
 

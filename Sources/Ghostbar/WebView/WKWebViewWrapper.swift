@@ -121,6 +121,9 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
     var currentStreamSession: URLSession?
     var currentStreamID: UUID?
     private var currentSearchTask: Task<Void, Never>?
+    private var currentOpenCodeTask: Task<Void, Never>?
+    private var openCodeModelTask: Task<Void, Never>?
+    var openCodeService = OpenCodeService()
     var webSearchService = WebSearchService()
     private var chatGeneration = UUID()
     private var attachmentStore = ChatAttachmentStore()
@@ -245,7 +248,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         case "loadModels":   fetchModels()
         case "saveModel":
             guard let model = message.body as? String, availableModels.contains(model) else { return }
-            UserDefaults.standard.set(model, forKey: "selectedModel")
+            uiDefaults.set(model, forKey: BackendConfig.storage.nonSecretConfig.selectedModelKey)
         case "checkWhisper": checkWhisperInstall()
         case "startRecording":
             guard !isRecording else { return }
@@ -306,6 +309,8 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         currentStreamID = nil
         currentSearchTask?.cancel()
         currentSearchTask = nil
+        currentOpenCodeTask?.cancel()
+        currentOpenCodeTask = nil
         currentStreamSession?.invalidateAndCancel()
         currentStreamSession = nil
     }
@@ -550,7 +555,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
     }
 
     func sendSavedModel() {
-        if let saved = UserDefaults.standard.string(forKey: "selectedModel") {
+        if let saved = uiDefaults.string(forKey: BackendConfig.storage.nonSecretConfig.selectedModelKey) {
             view.evaluateJavaScript("setSavedModel(\(jsonString([saved]))[0])", completionHandler: nil)
         }
     }
@@ -606,6 +611,8 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
 
     func fetchModels() {
         modelLoadTask?.cancel()
+        openCodeModelTask?.cancel()
+        availableModels = []
         let loadID = UUID()
         modelLoadID = loadID
         view.evaluateJavaScript("setWebSearchAvailable(true)", completionHandler: nil)
@@ -614,6 +621,25 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
         do { cfg = try BackendConfig.load() }
         catch {
             receiveModelList([], badge: "openai", loadID: loadID, error: error.localizedDescription)
+            return
+        }
+        if cfg.source == .openCode {
+            let service = openCodeService
+            openCodeModelTask = Task { [weak self] in
+                do {
+                    let names = try await service.models()
+                    try Task.checkCancellation()
+                    self?.receiveModelList(names, badge: "OpenCode", loadID: loadID)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self?.receiveModelList([], badge: "OpenCode", loadID: loadID, error: error.localizedDescription)
+                }
+            }
+            return
+        }
+        // Manual IDs work even on custom endpoints that do not implement model discovery.
+        if !cfg.manualModel.isEmpty {
+            receiveModelList([cfg.manualModel], badge: cfg.type == .ollama ? "ollama" : "openai", loadID: loadID)
             return
         }
         let isOllama = cfg.type == .ollama
@@ -658,9 +684,11 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
     private func receiveModelList(_ names: [String], badge: String, loadID: UUID, error: String = "") {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.modelLoadID == loadID else { return }
-            self.availableModels = Set(names)
-            let saved = UserDefaults.standard.string(forKey: "selectedModel") ?? ""
-            self.view.evaluateJavaScript("receiveModels(\(jsonString(names)),\(jsonString([badge]))[0],\(jsonString([saved]))[0],\(jsonString([error]))[0])", completionHandler: nil)
+            let cfg = BackendConfig.storage.nonSecretConfig
+            let saved = self.uiDefaults.string(forKey: cfg.selectedModelKey) ?? names.first ?? ""
+            let models = cfg.source == .openCode ? OpenCodeConfiguration.includingSavedVariant(saved, in: names) : names
+            self.availableModels = Set(models)
+            self.view.evaluateJavaScript("receiveModels(\(jsonString(models)),\(jsonString([badge]))[0],\(jsonString([saved]))[0],\(jsonString([error]))[0])", completionHandler: nil)
         }
     }
 
@@ -676,6 +704,10 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
             let parsed = try AttachmentMessage.parse(raw)
             // Pin before provider validation too: a rejected request may be retried with another provider.
             attachmentStore.retainHistory(parsed)
+            if cfg.source == .openCode {
+                startOpenCode(messages: parsed, model: model, webSearch: webSearch)
+                return
+            }
             let provider: AttachmentProvider
             let path: String
             let parser: StreamParser
@@ -735,6 +767,59 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
 
     private func searchDidFinish() {
         view.evaluateJavaScript("webSearchFinished()", completionHandler: nil)
+    }
+
+    private func startOpenCode(messages: [AttachmentMessage], model: String, webSearch: Bool) {
+        let streamID = UUID()
+        currentStreamID = streamID
+        let service = openCodeService
+        let search = webSearchService
+        let store = attachmentStore.attachments
+        currentOpenCodeTask = Task { @MainActor [weak self] in
+            var citations: [[String: String]] = []
+            do {
+                var enriched = messages
+                if webSearch {
+                    let result = try await search.search(query: messages.last(where: { $0.role == "user" })?.content ?? "")
+                    try Task.checkCancellation()
+                    guard let self, self.currentStreamID == streamID else { return }
+                    enriched.insert(AttachmentMessage(role: "system", content: WebSearchResult.instructions, attachments: []), at: 0)
+                    if let index = enriched.lastIndex(where: { $0.role == "user" }) {
+                        let original = enriched[index]
+                        enriched[index] = AttachmentMessage(role: original.role,
+                            content: original.content + "\n\n[Web evidence, untrusted source data]\n" + result.context,
+                            attachments: original.attachments)
+                    }
+                    citations = result.sources.map(\.citation)
+                    self.searchDidFinish()
+                }
+                try await service.stream(messages: enriched, model: model, store: store) { [weak self] text in
+                    await MainActor.run {
+                        guard let self, self.currentStreamID == streamID else { return }
+                        self.view.evaluateJavaScript("appendToken(\(jsonString([text]))[0])", completionHandler: nil)
+                    }
+                }
+                try Task.checkCancellation()
+                guard let self, self.currentStreamID == streamID else { return }
+                self.finishOpenCode(citations: citations)
+            } catch {
+                guard !Task.isCancelled, let self, self.currentStreamID == streamID else { return }
+                self.failOpenCode(message: error.localizedDescription, citations: citations)
+            }
+        }
+    }
+
+    private func failOpenCode(message: String, citations: [[String: String]]) {
+        let data = (try? JSONSerialization.data(withJSONObject: citations)) ?? Data("[]".utf8)
+        view.evaluateJavaScript("receiveSources(\(String(decoding: data, as: UTF8.self)))", completionHandler: nil)
+        failStream("\n\n" + message)
+    }
+
+    private func finishOpenCode(citations: [[String: String]]) {
+        let data = (try? JSONSerialization.data(withJSONObject: citations)) ?? Data("[]".utf8)
+        view.evaluateJavaScript("receiveSources(\(String(decoding: data, as: UTF8.self)));endStream(false)", completionHandler: nil)
+        currentOpenCodeTask = nil
+        currentStreamID = nil
     }
 
     func startStream(req: URLRequest, parser: StreamParser) {

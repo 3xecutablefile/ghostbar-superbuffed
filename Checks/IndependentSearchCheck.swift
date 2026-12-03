@@ -26,19 +26,19 @@ struct IndependentSearchCheck {
         </body></html>
         """
         let data = Data(html.utf8)
-        let results = try WebSearchHTML.results(data)
+        let results = try await WebSearchHTML.results(data)
         try require(results.count == 4, "Search extraction, deduplication or unsafe-link filtering failed")
         try require(results[0].title == "Café & evidence", "Unicode/entity title decoding failed")
         try require(results[0].url.absoluteString == "https://example.com/a?x=1&y=2", "Search redirect URL decoding failed")
         try require(results[0].snippet == "A useful snippet & details.", "Search snippet extraction failed")
         let article = Data("<html><body><nav>Navigation</nav><main><h1>Evidence</h1><p>Actual <b>page</b> content.</p><script>untrusted()</script><p hidden>Hidden</p><footer>Footer</footer></main></body></html>".utf8)
-        let text = try WebSearchHTML.pageText(article)
+        let text = try await WebSearchHTML.pageText(article)
         try require(text == "Evidence\nActual page content.", "Page extraction retained markup or chrome")
         for raw in ["file:///etc/passwd", "https://user:password@example.com", "http://localhost/x", "http://10.0.0.1", "http://[::1]/", "https://example.com:8080", "http://169.254.169.254/latest", "http://192.168.1.1"] {
             try require(!PublicWebLoader.allowedURL(URL(string: raw)!), "Accepted unsafe URL")
         }
         do {
-            _ = try WebSearchHTML.results(Data("<html><body><form id='challenge-form' action='/anomaly.js'>Human check</form></body></html>".utf8))
+            _ = try await WebSearchHTML.results(Data("<html><body><form id='challenge-form' action='/anomaly.js'>Human check</form></body></html>".utf8))
             throw WebSearchError("Challenge page accepted")
         } catch let error as WebSearchError {
             try require(error.message.contains("human check"), "Human check did not produce actionable failure")
@@ -74,6 +74,13 @@ struct IndependentSearchCheck {
         cancelled.cancel()
         do { _ = try await cancelled.value; throw WebSearchError("Cancellation ignored") }
         catch is CancellationError {}
+        let parserTask = Task { try await ScraplingBridge.parse(Data(("<html><p>" + String(repeating: "content ", count: 100_000) + "</p></html>").utf8), mode: "page") }
+        try await Task.sleep(nanoseconds: 10_000_000)
+        let stoppedAt = Date()
+        parserTask.cancel()
+        do { _ = try await parserTask.value; throw WebSearchError("Scrapling parser cancellation ignored") }
+        catch is CancellationError {}
+        try require(Date().timeIntervalSince(stoppedAt) < 3, "Stopping Scrapling waited for its timeout")
         print("PASS: independent search extraction, query encoding, snippets, bounds, URL filtering, human checks and cancellation")
         if CommandLine.arguments.contains("--live") {
             let live = try await WebSearchService().search(query: "Swift programming language documentation")

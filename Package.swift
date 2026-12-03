@@ -8,7 +8,7 @@ let package = Package(
         .executableTarget(
             name: "Ghostbar",
             path: "Sources/Ghostbar",
-            resources: [.copy("Resources/WebAssets")]
+            resources: [.copy("Resources/WebAssets"), .copy("Resources/Scrapling")]
         )
     ]
 )

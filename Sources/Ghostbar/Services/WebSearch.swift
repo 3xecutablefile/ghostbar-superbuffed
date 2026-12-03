@@ -46,7 +46,7 @@ struct WebSearchPage {
     let mimeType: String
 }
 
-/// Independent retrieval: no model-provider credentials, hosted tools, or Python runtime.
+/// Independent retrieval and Scrapling extraction, without model-provider credentials or hosted tools.
 struct WebSearchService {
     typealias Fetch = (URL) async throws -> WebSearchPage
     private let fetch: Fetch
@@ -67,7 +67,7 @@ struct WebSearchService {
         guard page.mimeType == "text/html" || page.mimeType == "application/xhtml+xml" else {
             throw WebSearchError("The search engine returned an unexpected format. Please retry later.")
         }
-        var sources = try WebSearchHTML.results(page.data)
+        var sources = try await WebSearchHTML.results(page.data)
         guard !sources.isEmpty else {
             throw WebSearchError("No usable web results were returned. Try a more specific question or turn Web off.")
         }
@@ -82,7 +82,7 @@ struct WebSearchService {
                         let text: String
                         if page.mimeType == "text/plain" { text = String(decoding: page.data, as: UTF8.self) }
                         else if ["text/html", "application/xhtml+xml"].contains(page.mimeType) {
-                            text = try WebSearchHTML.pageText(page.data)
+                            text = try await WebSearchHTML.pageText(page.data)
                         } else { text = "" }
                         return (index, String(text.prefix(6000)))
                     } catch {
@@ -99,30 +99,16 @@ struct WebSearchService {
 }
 
 enum WebSearchHTML {
-    private static func document(_ data: Data) throws -> XMLDocument {
-        // Native libxml HTML recovery; never load a DTD or execute page JavaScript.
-        try XMLDocument(xmlString: String(decoding: data, as: UTF8.self), options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever])
-    }
-
-    private static func clean(_ value: String) -> String {
-        value.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
-    }
-
-    static func results(_ data: Data) throws -> [WebSearchSource] {
-        let doc = try document(data)
-        if !(try doc.nodes(forXPath: "//form[contains(@action,'anomaly')] | //*[@id='challenge-form']")).isEmpty {
-            throw WebSearchError("DuckDuckGo requires a human check. Search stopped; try later or turn Web off.")
-        }
-        let links = try doc.nodes(forXPath: "//a[contains(concat(' ',normalize-space(@class),' '),' result__a ')]")
+    static func results(_ data: Data) async throws -> [WebSearchSource] {
+        let output = try await ScraplingBridge.parse(data, mode: "results")
+        guard let links = output["results"] as? [[String: String]] else { throw WebSearchError("Scrapling returned an invalid search result.") }
         var seen = Set<String>(), results: [WebSearchSource] = []
-        for node in links {
-            guard let link = node as? XMLElement, let raw = link.attribute(forName: "href")?.stringValue,
+        for link in links {
+            guard let raw = link["href"],
                   let url = resultURL(raw), seen.insert(url.absoluteString).inserted else { continue }
-            let title = String(clean(link.stringValue ?? "").prefix(300))
+            let title = String((link["title"] ?? "").prefix(300))
             guard !title.isEmpty else { continue }
-            let block = try link.nodes(forXPath: "ancestor::*[contains(concat(' ',normalize-space(@class),' '),' result ')][1]").first
-            let snippet = try block?.nodes(forXPath: ".//*[contains(concat(' ',normalize-space(@class),' '),' result__snippet ')]").first?.stringValue ?? ""
-            results.append(WebSearchSource(title: title, url: url, snippet: String(clean(snippet).prefix(1000))))
+            results.append(WebSearchSource(title: title, url: url, snippet: String((link["snippet"] ?? "").prefix(1000))))
             if results.count == 5 { break }
         }
         return results
@@ -143,22 +129,10 @@ enum WebSearchHTML {
         return components?.url
     }
 
-    static func pageText(_ data: Data) throws -> String {
-        let doc = try document(data)
-        for node in try doc.nodes(forXPath: "//script | //style | //noscript | //nav | //header | //footer | //form | //svg | //aside | //*[@hidden] | //*[@aria-hidden='true']") {
-            node.detach()
-        }
-        let root = try doc.nodes(forXPath: "//main | //article").first ?? doc
-        let blocks = try root.nodes(forXPath: ".//h1 | .//h2 | .//h3 | .//p | .//li | .//pre | .//td")
-        var text: [String] = [], count = 0
-        for node in blocks {
-            let value = clean(node.stringValue ?? "")
-            if value.isEmpty { continue }
-            text.append(String(value.prefix(max(0, 6000 - count))))
-            count += value.count + 1
-            if count >= 6000 { break }
-        }
-        return String(text.joined(separator: "\n").prefix(6000))
+    static func pageText(_ data: Data) async throws -> String {
+        let output = try await ScraplingBridge.parse(data, mode: "page")
+        guard let text = output["text"] as? String else { throw WebSearchError("Scrapling returned invalid page text.") }
+        return String(text.prefix(6000))
     }
 }
 
@@ -349,7 +323,7 @@ private enum PinnedWebRequest {
 }
 
 // All mutable state and launch/cancel operations are protected by lock.
-private final class RunningWebProcess: @unchecked Sendable {
+final class RunningWebProcess: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
     private var cancelled = false
@@ -373,5 +347,11 @@ private final class RunningWebProcess: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if cancelled { throw CancellationError() }
+    }
+
+    func terminate() {
+        lock.lock()
+        defer { lock.unlock() }
+        if let process, process.isRunning { process.terminate() }
     }
 }
