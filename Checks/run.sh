@@ -4,7 +4,12 @@ set -euo pipefail
 mkdir -p .build/checks
 python3 scripts/prepare_scrapling.py
 python3 Checks/ScraplingCheck.py
+python3 -B Checks/ReleaseVersionCheck.py
 target="$(uname -m)-apple-macosx13.0"
+swiftc -parse-as-library -target "$target" Checks/UpdateArtifactCheck.swift -o .build/checks/update-artifact
+.build/checks/update-artifact
+swiftc -target "$target" Sources/Ghostbar/Services/AppUpdater.swift Checks/AppUpdaterCheck.swift -o .build/checks/app-updater
+.build/checks/app-updater
 swiftc -target "$target" Sources/Ghostbar/Services/WebSearch.swift Sources/Ghostbar/Services/ScraplingBridge.swift Checks/IndependentSearchCheck.swift -o .build/checks/independent-search
 .build/checks/independent-search
 swiftc -target "$target" Sources/Ghostbar/Config/BackendConfig.swift Sources/Ghostbar/Config/OpenCodeConfiguration.swift Checks/BackendCredentialCheck.swift -o .build/checks/backend-credentials

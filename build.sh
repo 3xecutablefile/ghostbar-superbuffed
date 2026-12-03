@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
-export VERSION="${VERSION:-1.3.4}"
+export VERSION="${VERSION:-1.4.0}"
 export SIGNING_MODE="${SIGNING_MODE:-adhoc}"
 export MACOSX_DEPLOYMENT_TARGET=13.0
 
@@ -34,10 +34,13 @@ cleanup() {
 trap cleanup EXIT
 
 APP="$WORK/stage/Ghostbar.app"
-DMG="$WORK/Ghostbar-v${VERSION}-universal-${SIGNING_MODE}.dmg"
+DMG="$WORK/Ghostbar-Superbuffed-v${VERSION}-universal-${SIGNING_MODE}.dmg"
 FINAL_DMG="$ROOT/dist/$(basename "$DMG")"
 [[ ! -e "$FINAL_DMG" ]] || { printf 'Refusing to overwrite existing release: %s\n' "$FINAL_DMG" >&2; exit 1; }
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+python3 scripts/prepare_sparkle.py
+mkdir -p "$APP/Contents/Frameworks"
+ditto "$ROOT/.build/sparkle-tools/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 
 binaries=()
 for arch in arm64 x86_64; do
@@ -67,12 +70,16 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$WORK/Ghostbar.iconset" -o "$APP/Contents/Resources/Ghostbar.icns"
 python3 - "$APP/Contents/Info.plist" "$WORK/entitlements.plist" <<'PY'
-import os, plistlib, sys
+import base64, os, pathlib, plistlib, sys
+public_key = pathlib.Path('config/sparkle-public-key.txt').read_text().strip()
+if len(base64.b64decode(public_key, validate=True)) != 32:
+    raise SystemExit('Invalid Sparkle public key.')
 with open(sys.argv[1], 'wb') as target:
     plistlib.dump({
         'CFBundleExecutable': 'Ghostbar',
         'CFBundleIdentifier': 'com.local.ghostbar',
-        'CFBundleName': 'Ghostbar',
+        'CFBundleName': 'Ghostbar Superbuffed',
+        'CFBundleDisplayName': 'Ghostbar Superbuffed',
         'CFBundlePackageType': 'APPL',
         'CFBundleVersion': os.environ['VERSION'],
         'CFBundleShortVersionString': os.environ['VERSION'],
@@ -83,9 +90,22 @@ with open(sys.argv[1], 'wb') as target:
         'NSMicrophoneUsageDescription': 'Ghostbar uses the microphone for local Whisper transcription.',
         'NSScreenCaptureUsageDescription': 'Ghostbar captures screenshots you attach to messages.',
         'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True},
+        'SUFeedURL': 'https://github.com/3xecutablefile/ghostbar-superbuffed/releases/latest/download/appcast.xml',
+        'SUPublicEDKey': public_key,
+        'SUEnableAutomaticChecks': True,
+        'SUAutomaticallyUpdate': True,
+        'SUScheduledCheckInterval': 21600,
+        'SUVerifyUpdateBeforeExtraction': True,
+        'SURequireSignedFeed': True,
+        'SUEnableSystemProfiling': False,
     }, target)
 with open(sys.argv[2], 'wb') as target:
-    plistlib.dump({'com.apple.security.device.audio-input': True}, target)
+    entitlements = {'com.apple.security.device.audio-input': True}
+    if os.environ['SIGNING_MODE'] == 'adhoc':
+        # Ad-hoc signatures have no Team ID. Scope the exception to this app so its
+        # signed embedded Sparkle framework can load; Developer ID builds do not need it.
+        entitlements['com.apple.security.cs.disable-library-validation'] = True
+    plistlib.dump(entitlements, target)
 PY
 plutil -lint "$APP/Contents/Info.plist"
 
@@ -96,6 +116,14 @@ if [[ "$SIGNING_MODE" == notarized ]]; then
 else
   sign_args+=(--timestamp=none)
 fi
+# Sparkle's installer components must be signed inside-out, retaining their sandbox entitlements.
+sparkle="$APP/Contents/Frameworks/Sparkle.framework"
+for service in "$sparkle"/Versions/B/XPCServices/*.xpc; do
+  codesign "${sign_args[@]}" --options runtime --preserve-metadata=entitlements "$service"
+done
+codesign "${sign_args[@]}" --options runtime --preserve-metadata=entitlements "$sparkle/Versions/B/Updater.app"
+codesign "${sign_args[@]}" --options runtime "$sparkle/Versions/B/Autoupdate"
+codesign "${sign_args[@]}" --options runtime "$sparkle"
 # Sign embedded interpreters/extensions inside-out before sealing the app bundle.
 python3 - "$APP/Contents/Resources/ScraplingRuntime" "${sign_args[@]}" <<'PY'
 import os, pathlib, subprocess, sys
@@ -113,7 +141,7 @@ PY
 codesign "${sign_args[@]}" --options runtime --entitlements "$WORK/entitlements.plist" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 ln -s /Applications "$WORK/stage/Applications"
-hdiutil create -volname Ghostbar -srcfolder "$WORK/stage" -format UDZO -o "$DMG"
+hdiutil create -volname "Ghostbar Superbuffed" -srcfolder "$WORK/stage" -format UDZO -o "$DMG"
 codesign "${sign_args[@]}" --identifier com.local.ghostbar.dmg "$DMG"
 codesign --verify --strict --verbose=2 "$DMG"
 
@@ -142,6 +170,7 @@ xcrun lipo "$MOUNTED/Ghostbar.app/Contents/MacOS/Ghostbar" -verify_arch arm64 x8
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$MOUNTED/Ghostbar.app/Contents/Info.plist")" == "$VERSION" ]]
 diff -qr "$APP/Contents/Resources/Ghostbar_Ghostbar.bundle" "$MOUNTED/Ghostbar.app/Contents/Resources/Ghostbar_Ghostbar.bundle"
 python3 scripts/check_scrapling_bundle.py "$MOUNTED/Ghostbar.app"
+"$MOUNTED/Ghostbar.app/Contents/MacOS/Ghostbar" --verify-update-configuration
 hdiutil detach "$MOUNTED" -quiet
 MOUNTED=""
 
@@ -162,11 +191,12 @@ signing = ('Developer ID signed, accepted by Apple notarization, and stapled.' i
            'Ad-hoc signed for integrity. Not notarized; macOS may require Privacy & Security → Open Anyway.')
 (image.parent / 'release-notes.md').write_text(
     f'<!-- ghostbar-release:{metadata["source_commit"]} -->\n'
-    f'# Ghostbar {os.environ["VERSION"]}\n\n'
+    f'# Ghostbar Superbuffed {os.environ["VERSION"]}\n\n'
     'Universal DMG for Apple Silicon and Intel, targeting macOS 13+.\n\n'
     '- Independent web search with bundled Scrapling extraction and clickable sources.\n'
     '- OpenCode model discovery alongside custom endpoints and manual model IDs.\n'
     '- API keys stored in macOS Keychain.\n'
+    '- Signed automatic updates with a Check for Updates menu and an opt-out toggle.\n'
     '- Saved Pin toggle and a non-activating overlay that preserves the current app on opening.\n'
     '- Clear Screen Recording permission guidance.\n\n'
     f'## Signing\n{signing}\n\n'

@@ -1,4 +1,4 @@
-# Ghostbar Web Search
+# Ghostbar Superbuffed
 
 A modified version of [rbc33/Ghostbar](https://github.com/rbc33/Ghostbar), with
 independent web search, direct page retrieval, streaming answers, and clickable sources.
@@ -9,6 +9,8 @@ The original Swift/AppKit app and its Git history are retained.
 - **Web: on/off** beside the message box. On searches DuckDuckGo, fetches readable
   text from the top pages using Scrapling, and sends that evidence to your chosen chat model.
   Off makes an ordinary chat request. No hosted OpenAI/Azure search tool is used.
+- **Automatic software updates** through Sparkle, with signed update feeds and
+  downloads, a **Check for Updates…** menu command, and an **Automatically Update** toggle.
 - A **Sources** list beneath searched answers, with links that open in your
   default browser. Markdown links in answers are clickable too.
 - Streaming that preserves UTF-8 across network chunks, handles provider errors,
@@ -69,10 +71,10 @@ The packaging script builds both Apple Silicon and Intel slices.
 Build using Xcode 26 / the macOS 26 SDK for the native Liquid Glass shell.
 
 ```bash
-git clone https://github.com/3xecutablefile/ghostbar-web-search.git
-cd ghostbar-web-search
+git clone https://github.com/3xecutablefile/ghostbar-superbuffed.git
+cd ghostbar-superbuffed
 bash build.sh
-open dist/Ghostbar-v1.3.4-universal-adhoc.dmg
+open dist/Ghostbar-Superbuffed-v1.4.0-universal-adhoc.dmg
 ```
 
 The script produces a universal DMG in `dist/`, along with `SHA256SUMS`, signing
@@ -87,12 +89,38 @@ The upstream Homebrew cask and upstream releases do not contain this fork's chan
 
 ## Automated Releases
 
+### In-app automatic updates
+
+Install an updater-enabled Ghostbar Superbuffed build once. Older builds cannot
+update themselves because they do not contain the updater. After that, the app
+checks the public stable-release feed every **6 hours**, downloads available
+updates in the background and installs eligible updates when you normally quit.
+It does not force a restart or interrupt an active chat. If an update needs your
+attention, the menu shows an update reminder. **Check for Updates…** opens the
+standard update interface; **Automatically Update** enables/disables both scheduled
+checks and automatic downloads, and your choice persists.
+
+Both the feed and the downloaded archive are signed with Ed25519. Sparkle verifies
+the archive before extraction. The app embeds only the **public verification key**;
+the private signing key is held in the maintainer's Keychain and the repository's
+`SPARKLE_PRIVATE_KEY` Actions secret, never in source or release files. No GitHub
+token is needed by installed apps because the repository and releases are public.
+Update requests do not include model credentials or chat data, and system profiling
+is disabled.
+
+The stable feed is published as the latest release's `appcast.xml`. Main-branch
+builds generate, sign and verify it before publishing the release atomically.
+Prereleases do not replace the stable feed. Bundle identity `com.local.ghostbar`
+provides preference and upgrade compatibility across the project rename.
+
+### Release pipeline
+
 **Every push to any branch automatically builds and publishes a DMG release.**
 No manual tags or version input are needed. GitHub creates the release tag for
 the built commit. Default-branch builds are normal releases; other branches
 produce prereleases. Branch deletions do not build.
 
-Versions increment from the workflow run number (for example `1.1.3`, `1.1.4`),
+Versions increment from the workflow run number (for example `1.4.8`, `1.4.9`),
 with rollover to keep Apple's bundle version fields valid. You can also start a
 new build through **Actions → Build and release DMG → Run workflow**:
 
@@ -103,6 +131,9 @@ gh workflow run release.yml
 The workflow runs the regression check, builds both architectures on `macos-15`,
 signs the app and DMG, verifies the packaged app, and publishes a GitHub release
 with the DMG, checksum, and `build-info.json` attached directly to the release.
+Stable releases additionally include the signed `appcast.xml` update feed. The
+version sequence starts above the old 1.3.x local installers, so upgrades never
+depend on a numerically lower release version.
 This avoids consuming Actions artifact storage. The repository's visibility
 controls access to its releases.
 
@@ -131,6 +162,14 @@ configure the secrets and push again to use that path.
 Never place certificates, passwords, provider keys, or local configuration in Git.
 Apple signing requires an Apple Developer membership and a valid Developer ID
 Application certificate; the workflow cannot create those credentials.
+
+Sparkle update signing is independent of Apple signing and works for ad-hoc releases
+too. `config/sparkle-public-key.txt` contains the public key built into the app.
+The corresponding private key must be available to main-branch release workflows
+as `SPARKLE_PRIVATE_KEY`. On the maintainer's Mac, the existing Keychain account is
+`com.local.ghostbar.superbuffed.updates`. Preserve this key across releases so
+installed apps can authenticate future updates. Forks should generate their own
+key and change the update-feed URL before distribution.
 
 ## Configure Your Provider
 

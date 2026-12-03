@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ghostbar-release-${{ github.run_number }}
+  group: ghostbar-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -39,7 +39,8 @@ jobs:
           python3 - <<'PY'
           import os, re, subprocess
           # Increment per run, rolling over Apple's two-digit minor/patch fields.
-          number = 100 + int(os.environ['GITHUB_RUN_NUMBER'])
+          # Start above the 1.3.x local installers, then increase on every run.
+          number = 400 + int(os.environ['GITHUB_RUN_NUMBER'])
           version = f'{1 + number // 10000}.{number // 100 % 100}.{number % 100}'
           if not re.fullmatch(r'[0-9]{1,4}\.[0-9]{1,2}\.[0-9]{1,2}', version):
               raise SystemExit('Version must be numeric major.minor.patch.')
@@ -128,6 +129,17 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: bash build.sh
 
+      - name: Sign and verify automatic update feed
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          [[ -n "$SPARKLE_PRIVATE_KEY" ]] || { echo 'SPARKLE_PRIVATE_KEY is required to publish updates.' >&2; exit 1; }
+          archives=(dist/*.dmg)
+          [[ "${#archives[@]}" == 1 ]] || { echo 'Expected one release archive.' >&2; exit 1; }
+          python3 scripts/generate_update_feed.py --dmg "${archives[0]}" --version "$VERSION"
+          .build/checks/update-artifact dist/appcast.xml "${archives[0]}" "$VERSION" config/sparkle-public-key.txt
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -135,15 +147,28 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           release_args=()
+          release_assets=(dist/*.dmg dist/SHA256SUMS dist/build-info.json)
+          latest_args=(--latest=true)
           if [[ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]]; then
             release_args+=(--prerelease)
+            latest_args=(--latest=false)
+          else
+            [[ -s dist/appcast.xml ]] || { echo 'Signed update feed is missing.' >&2; exit 1; }
+            # A rerun keeps its old run number. Never let it replace a newer stable feed.
+            if latest_tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>"$RUNNER_TEMP/latest-release-error"); then
+              python3 scripts/check_release_version.py "$VERSION" "$latest_tag"
+            elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/latest-release-error"; then
+              cat "$RUNNER_TEMP/latest-release-error" >&2
+              exit 1
+            fi
+            release_assets+=(dist/appcast.xml)
           fi
           gh release create "$RELEASE_TAG" --draft --target "$SOURCE_COMMIT" \
-            --title "Ghostbar $VERSION — $SIGNING_MODE" \
+            --title "Ghostbar Superbuffed $VERSION — $SIGNING_MODE" \
             --notes-file dist/release-notes.md \
             "${release_args[@]}" \
-            dist/*.dmg dist/SHA256SUMS dist/build-info.json
-          gh release edit "$RELEASE_TAG" --draft=false
+            "${release_assets[@]}"
+          gh release edit "$RELEASE_TAG" --draft=false "${latest_args[@]}"
 
       - name: Remove temporary signing material
         if: always()

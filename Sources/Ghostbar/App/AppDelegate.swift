@@ -4,11 +4,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem?
     var chatWindow: ChatWindow?
     var globalHotKey: GlobalHotKey?
+    private let appUpdater = AppUpdater()
     private var statusMenuIsOpen = false
     private var menuRebuildPending = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        appUpdater.onStateChange = { [weak self] in self?.refreshUpdateMenuItems() }
+        appUpdater.start()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem?.button {
             button.title = "⬡"
@@ -87,6 +90,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let appMenuItem = NSMenuItem()
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
+        appMenu.autoenablesItems = false
+        addUpdateMenuItems(to: appMenu)
+        appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: "Quit", action: #selector(quit), keyEquivalent: "q"))
         appMenuItem.submenu = appMenu
 
@@ -132,6 +138,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(shortcutItem)
         }
         menu.addItem(.separator())
+        addUpdateMenuItems(to: menu)
+        menu.addItem(.separator())
         let quitItem = NSMenuItem(title: "Quit", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
         quitItem.isEnabled = true
@@ -140,6 +148,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        refreshUpdateMenuItems()
         statusMenuIsOpen = true
         chatWindow?.setStatusMenuTracking(true)
     }
@@ -157,6 +166,51 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if chatWindow == nil { chatWindow = ChatWindow() }
         chatWindow?.setStatusMenuTracking(statusMenuIsOpen)
         chatWindow?.showWithoutActivating()
+    }
+
+    private func addUpdateMenuItems(to menu: NSMenu) {
+        let check = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        check.target = self
+        check.identifier = NSUserInterfaceItemIdentifier("checkForUpdates")
+        menu.addItem(check)
+        let automatic = NSMenuItem(title: "Automatically Update", action: #selector(toggleAutomaticUpdates), keyEquivalent: "")
+        automatic.target = self
+        automatic.identifier = NSUserInterfaceItemIdentifier("automaticUpdates")
+        menu.addItem(automatic)
+        refreshUpdateMenuItems(in: menu)
+    }
+
+    private func refreshUpdateMenuItems() {
+        if let menu = statusItem?.menu { refreshUpdateMenuItems(in: menu) }
+        if let menu = NSApp.mainMenu?.items.first?.submenu { refreshUpdateMenuItems(in: menu) }
+    }
+
+    private func refreshUpdateMenuItems(in menu: NSMenu) {
+        for item in menu.items {
+            switch item.identifier?.rawValue {
+            case "checkForUpdates":
+                item.title = appUpdater.hasUpdateReminder ? "Check for Updates… — Update Available" : "Check for Updates…"
+                item.isEnabled = appUpdater.canCheckForUpdates
+                item.toolTip = appUpdater.isAvailable ? "Check for a new version of Ghostbar Superbuffed." : appUpdater.unavailabilityReason
+            case "automaticUpdates":
+                item.isEnabled = appUpdater.isAvailable
+                item.state = appUpdater.automaticallyChecksForUpdates
+                    ? (appUpdater.automaticallyDownloadsUpdates ? .on : .mixed) : .off
+                item.toolTip = appUpdater.isAvailable
+                    ? "Check and download automatically. Eligible updates install when you quit; your chat is not interrupted."
+                    : appUpdater.unavailabilityReason
+            default: break
+            }
+        }
+    }
+
+    @objc private func checkForUpdates() {
+        // Let AppKit finish menu tracking before Sparkle presents its update UI.
+        DispatchQueue.main.async { [weak self] in self?.appUpdater.checkForUpdates() }
+    }
+
+    @objc private func toggleAutomaticUpdates() {
+        appUpdater.setAutomaticUpdatesEnabled(!(appUpdater.automaticallyChecksForUpdates && appUpdater.automaticallyDownloadsUpdates))
     }
 
     @objc func configureBackend() {
