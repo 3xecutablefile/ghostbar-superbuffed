@@ -1,6 +1,10 @@
 import AppKit
 
 func captureScreenBase64(maxWidth: Int = 1440) -> String? {
+    captureScreenPNG(maxWidth: maxWidth)?.base64EncodedString()
+}
+
+func captureScreenPNG(maxWidth: Int = 1440) -> Data? {
     // macOS can return wallpaper without permission, rather than a nil image.
     guard CGPreflightScreenCaptureAccess(), maxWidth > 0 else { return nil }
     let cg = CGWindowListCreateImage(.infinite, .optionOnScreenOnly, kCGNullWindowID, .bestResolution)
@@ -14,5 +18,5 @@ func captureScreenBase64(maxWidth: Int = 1440) -> String? {
     guard let resized = ctx.makeImage() else { return nil }
     let rep = NSBitmapImageRep(cgImage: resized)
     guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
-    return png.base64EncodedString()
+    return png
 }

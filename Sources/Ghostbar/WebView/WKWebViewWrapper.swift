@@ -708,6 +708,13 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
                 startOpenCode(messages: parsed, model: model, webSearch: webSearch)
                 return
             }
+            let (request, parser, provider) = try Self.providerRequest(cfg, parsed, model, attachmentStore.attachments)
+            startProvider(request, parser, provider, parsed, model, webSearch)
+        } catch { failStream(error.localizedDescription) }
+    }
+
+    nonisolated static func providerRequest(_ cfg: BackendConfig, _ parsed: [AttachmentMessage], _ model: String,
+                                            _ store: [String: ChatAttachment]) throws -> (URLRequest, StreamParser, AttachmentProvider) {
             let provider: AttachmentProvider
             let path: String
             let parser: StreamParser
@@ -721,7 +728,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
                 .trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard let url = URL(string: base + path), let host = url.host, !host.isEmpty,
                   ["http", "https"].contains(url.scheme ?? "") else { throw AttachmentError("Invalid provider endpoint URL. Check Settings.") }
-            let body = try AttachmentPayload.build(messages: parsed, model: model, provider: provider, store: attachmentStore.attachments)
+            let body = try AttachmentPayload.build(messages: parsed, model: model, provider: provider, store: store)
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -731,6 +738,11 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
                 request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             } else if cfg.type != .ollama, !cfg.apiKey.isEmpty { request.setValue("Bearer \(cfg.apiKey)", forHTTPHeaderField: "Authorization") }
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            return (request, parser, provider)
+    }
+
+    private func startProvider(_ request: URLRequest, _ parser: StreamParser, _ provider: AttachmentProvider,
+                               _ parsed: [AttachmentMessage], _ model: String, _ webSearch: Bool) {
             if webSearch {
                 let searchID = UUID()
                 currentStreamID = searchID
@@ -739,7 +751,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
                 let providerRequest = request
                 currentSearchTask = Task { @MainActor [weak self] in
                     do {
-                        let result = try await service.search(query: query)
+                        let result = try await service.search(query: query, pageBudgetMS: 800)
                         try Task.checkCancellation()
                         guard let self, self.currentStreamID == searchID else { return }
                         var enriched = parsed
@@ -762,7 +774,6 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
                     }
                 }
             } else { startStream(req: request, parser: parser) }
-        } catch { failStream(error.localizedDescription) }
     }
 
     private func searchDidFinish() {
@@ -780,7 +791,7 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
             do {
                 var enriched = messages
                 if webSearch {
-                    let result = try await search.search(query: messages.last(where: { $0.role == "user" })?.content ?? "")
+                    let result = try await search.search(query: messages.last(where: { $0.role == "user" })?.content ?? "", pageBudgetMS: 800)
                     try Task.checkCancellation()
                     guard let self, self.currentStreamID == streamID else { return }
                     enriched.insert(AttachmentMessage(role: "system", content: WebSearchResult.instructions, attachments: []), at: 0)

@@ -5,6 +5,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var chatWindow: ChatWindow?
     var globalHotKey: GlobalHotKey?
     private let appUpdater = AppUpdater()
+    @MainActor private lazy var voice = VoiceAssistant()
     private var statusMenuIsOpen = false
     private var menuRebuildPending = false
 
@@ -12,6 +13,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
         appUpdater.onStateChange = { [weak self] in self?.refreshUpdateMenuItems() }
         appUpdater.start()
+        voice.start()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem?.button {
             button.title = "⬡"
@@ -34,6 +36,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        voice.stop()
         globalHotKey?.stop()
         chatWindow?.webView.cancelResponse()
         OpenCodeProcess.cancelAll()
@@ -107,6 +110,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.mainMenu = mainMenu
     }
 
+    @MainActor @objc private func configureVoice() { voice.configure() }
+
     func buildMenu() {
         guard !statusMenuIsOpen else { menuRebuildPending = true; return }
         let menu = NSMenu()
@@ -121,6 +126,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.target = self
         settingsItem.isEnabled = true
         menu.addItem(settingsItem)
+        let voiceItem = NSMenuItem(title: "Voice Assistant…", action: #selector(configureVoice), keyEquivalent: "")
+        voiceItem.target = self
+        voiceItem.isEnabled = true
+        menu.addItem(voiceItem)
         if let hotKey = globalHotKey {
             let available = hotKey.isGlobalAvailable || hotKey.isSuspended
             let title = hotKey.isSuspended ? "Shortcut paused in Settings" : available

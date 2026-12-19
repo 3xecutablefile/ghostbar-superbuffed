@@ -53,7 +53,7 @@ struct WebSearchService {
 
     init(fetch: @escaping Fetch = PublicWebLoader.fetch) { self.fetch = fetch }
 
-    func search(query: String) async throws -> WebSearchResult {
+    func search(query: String, snippetsOnly: Bool = false, pageBudgetMS: UInt64? = nil) async throws -> WebSearchResult {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
             throw WebSearchError("Type a search question when Web is on. Images and files alone cannot form a web query.")
@@ -71,9 +71,17 @@ struct WebSearchService {
         guard !sources.isEmpty else {
             throw WebSearchError("No usable web results were returned. Try a more specific question or turn Web off.")
         }
+        if snippetsOnly { return WebSearchResult(query: boundedQuery, sources: sources) }
         // Fetch the first three pages concurrently; retain snippets if a page is unavailable.
         let candidates = Array(sources.prefix(3).enumerated())
-        try await withThrowingTaskGroup(of: (Int, String).self) { group in
+        try await withThrowingTaskGroup(of: (Int, String)?.self) { group in
+            if let pageBudgetMS {
+                group.addTask {
+                    try await Task.sleep(nanoseconds: pageBudgetMS * 1_000_000)
+                    return nil
+                }
+            }
+            defer { group.cancelAll() }
             for (index, source) in candidates {
                 group.addTask {
                     do {
@@ -91,7 +99,11 @@ struct WebSearchService {
                     }
                 }
             }
-            for try await (index, text) in group { sources[index].text = text }
+            // Keep completed pages, falling back to cited snippets for slow sites.
+            for _ in candidates {
+                guard let event = try await group.next(), let (index, text) = event else { break }
+                sources[index].text = text
+            }
         }
         try Task.checkCancellation()
         return WebSearchResult(query: boundedQuery, sources: sources)

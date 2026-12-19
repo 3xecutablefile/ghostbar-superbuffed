@@ -54,6 +54,19 @@ struct IndependentSearchCheck {
             try require(url.host == "example.com", "Retrieved more than the first three pages")
             return WebSearchPage(data: article, url: url, mimeType: "text/html")
         }
+        let fast = WebSearchService { url in
+            precondition(url.host == "html.duckduckgo.com", "Voice fetched an article")
+            return WebSearchPage(data: data, url: url, mimeType: "text/html")
+        }
+        let voice = try await fast.search(query: "Café & Swift?", snippetsOnly: true)
+        try require(voice.sources.count == 4 && voice.sources.allSatisfy { $0.text.isEmpty } && !voice.sources[0].snippet.isEmpty, "Voice lost snippets")
+        let mixed = WebSearchService { url in
+            if url.host == "html.duckduckgo.com" { return WebSearchPage(data: data, url: url, mimeType: "text/html") }
+            if url.host == "example.org" { try await Task.sleep(nanoseconds: 5_000_000_000) }
+            return WebSearchPage(data: Data("Fast page".utf8), url: url, mimeType: "text/plain")
+        }
+        let bounded = try await mixed.search(query: "test", pageBudgetMS: 200)
+        try require(bounded.sources[0].text == "Fast page" && bounded.sources[1].text.isEmpty && bounded.sources[1].snippet == "Snippet retained." && bounded.sources[2].text == "Fast page", "Page deadline lost fast evidence or slow source snippet")
         let result = try await service.search(query: "  Café & Swift?  ")
         try require(result.sources.count == 4 && result.sources[0].text == text, "Search lost source ordering or page text")
         try require(result.sources[1].text.isEmpty && result.sources[1].snippet == "Snippet retained.", "Page failure lost snippet")

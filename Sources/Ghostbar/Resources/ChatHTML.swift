@@ -670,11 +670,15 @@ function addMsg(role, requestModel = model) {
 }
 
 function appendToken(t) {
-  if (!currentBody) return;
+  if (!currentBody || !t) return;
   tokenCount++;
   currentBody.dataset.raw = (currentBody.dataset.raw || '') + t;
-  // ponytail: throttle whole-message rendering; incremental parsing only if long answers need it.
-  if (!streamRenderTimer) streamRenderTimer = setTimeout(flushStreamRender, 100);
+  if (tokenCount === 1) return flushStreamRender();
+  // Coalesce bursts and leave more time for Markdown as the answer grows.
+  if (streamRenderTimer === null) {
+    const length = currentBody.dataset.raw.length;
+    streamRenderTimer = setTimeout(flushStreamRender, length < 1200 ? 24 : length < 5000 ? 50 : 100);
+  }
 }
 
 function flushStreamRender() {

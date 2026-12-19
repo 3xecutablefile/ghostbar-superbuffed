@@ -186,7 +186,9 @@ struct WebSearchCheck {
           check(webBtn.getAttribute('aria-pressed') === 'true', 'Toggle state');
           sendText('Find café documentation');
           check(webBtn.disabled && busy, 'Search locked during request');
-          appendToken('See [the source](https://example.com/source?a=1&b=2).');
+          appendToken('See');
+          check(currentBody.textContent.includes('See') && streamRenderTimer === null, 'First token rendered immediately');
+          appendToken(' [the source](https://example.com/source?a=1&b=2).');
           receiveSources([
             {url:'https://example.com/source', title:'<img src=x onerror=alert(1)>'},
             {url:'javascript:alert(1)', title:'Bad'}

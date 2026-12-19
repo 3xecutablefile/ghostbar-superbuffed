@@ -6,6 +6,8 @@ python3 scripts/prepare_scrapling.py
 python3 Checks/ScraplingCheck.py
 python3 -B Checks/ReleaseVersionCheck.py
 target="$(uname -m)-apple-macosx13.0"
+swiftc -target "$target" Sources/Ghostbar/Services/OVOSVoiceService.swift Checks/OVOSVoiceCheck.swift -o .build/checks/ovos-voice
+.build/checks/ovos-voice
 swiftc -parse-as-library -target "$target" Checks/UpdateArtifactCheck.swift -o .build/checks/update-artifact
 .build/checks/update-artifact
 swiftc -target "$target" Sources/Ghostbar/Services/AppUpdater.swift Checks/AppUpdaterCheck.swift -o .build/checks/app-updater
