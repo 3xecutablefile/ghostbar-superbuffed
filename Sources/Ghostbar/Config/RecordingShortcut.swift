@@ -7,6 +7,8 @@ struct RecordingShortcut {
     static let `default`        = RecordingShortcut(modifiers: [.command, .option], key: "")
     static let defaultCapture   = RecordingShortcut(modifiers: [.command, .shift], key: "")
     static let defaultToggle    = RecordingShortcut(modifiers: [.control, .option, .command], key: "g")
+    static let defaultDictation = RecordingShortcut(modifiers: [.control, .option, .command], key: "d")
+    static let defaultVoiceAction = RecordingShortcut(modifiers: [.control, .option, .command], key: "v")
 
     static func load(prefix: String, fallback: RecordingShortcut) -> RecordingShortcut {
         let raw = UserDefaults.standard.integer(forKey: "\(prefix)Modifiers")
@@ -35,6 +37,16 @@ struct RecordingShortcut {
     static var toggle: RecordingShortcut {
         get { load(prefix: "toggleShortcut", fallback: .defaultToggle) }
         set { save(newValue, prefix: "toggleShortcut") }
+    }
+
+    static var dictation: RecordingShortcut {
+        get { load(prefix: "dictationShortcut", fallback: .defaultDictation) }
+        set { save(newValue, prefix: "dictationShortcut") }
+    }
+
+    static var voiceAction: RecordingShortcut {
+        get { load(prefix: "voiceActionShortcut", fallback: .defaultVoiceAction) }
+        set { save(newValue, prefix: "voiceActionShortcut") }
     }
 
     var displayString: String {

@@ -1,0 +1,12 @@
+{
+  "name": "ghostbar",
+  "displayName": "Ghostbar Superbuffed",
+  "ecosystem": "opensuite",
+  "configPath": "~/.config/opensuite/config.json",
+  "companions": [
+    {
+      "name": "OpenPad",
+      "url": "https://github.com/3xecutablefile/Openpad"
+    }
+  ]
+}

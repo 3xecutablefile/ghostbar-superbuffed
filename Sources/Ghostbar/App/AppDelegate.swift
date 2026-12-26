@@ -6,6 +6,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var globalHotKey: GlobalHotKey?
     private let appUpdater = AppUpdater()
     @MainActor private lazy var voice = VoiceAssistant()
+    @MainActor private lazy var desktopVoice = DesktopVoice()
+    @MainActor private lazy var notchUX = NotchUXController()
     private var statusMenuIsOpen = false
     private var menuRebuildPending = false
 
@@ -14,6 +16,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appUpdater.onStateChange = { [weak self] in self?.refreshUpdateMenuItems() }
         appUpdater.start()
         voice.start()
+        desktopVoice.chatIsRecording = { [weak self] in self?.chatWindow?.webView.isRecording == true }
+        desktopVoice.openChat = { [weak self] in self?.toggleChat() }
+        desktopVoice.notchUX = notchUX
+        desktopVoice.start()
+        notchUX.openChat = { [weak self] in self?.toggleChat() }
+        notchUX.start()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem?.button {
             button.title = "⬡"
@@ -37,6 +45,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         voice.stop()
+        desktopVoice.stop()
+        notchUX.stop()
         globalHotKey?.stop()
         chatWindow?.webView.cancelResponse()
         OpenCodeProcess.cancelAll()
@@ -111,6 +121,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @MainActor @objc private func configureVoice() { voice.configure() }
+    @MainActor @objc private func startDictation() { desktopVoice.beginDictation() }
+    @MainActor @objc private func startVoiceAction() { desktopVoice.beginAction() }
+    @MainActor @objc private func toggleTaskList() { notchUX.toggleTasks() }
 
     func buildMenu() {
         guard !statusMenuIsOpen else { menuRebuildPending = true; return }
@@ -130,6 +143,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         voiceItem.target = self
         voiceItem.isEnabled = true
         menu.addItem(voiceItem)
+        let dictationItem = NSMenuItem(title: "Start Dictation", action: #selector(startDictation), keyEquivalent: "")
+        dictationItem.target = self
+        dictationItem.isEnabled = true
+        menu.addItem(dictationItem)
+        let actionItem = NSMenuItem(title: "Voice to Action", action: #selector(startVoiceAction), keyEquivalent: "")
+        actionItem.target = self
+        actionItem.isEnabled = true
+        menu.addItem(actionItem)
+        let tasksItem = NSMenuItem(title: "Task List", action: #selector(toggleTaskList), keyEquivalent: "")
+        tasksItem.target = self
+        tasksItem.isEnabled = true
+        menu.addItem(tasksItem)
         if let hotKey = globalHotKey {
             let available = hotKey.isGlobalAvailable || hotKey.isSuspended
             let title = hotKey.isSuspended ? "Shortcut paused in Settings" : available
@@ -226,7 +251,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Defer so the status menu finishes closing before the modal starts —
         // calling runModal inside a menu action handler corrupts AppKit's
         // menu-tracking state and leaves items grayed afterward.
-        DispatchQueue.main.async { [weak self] in self?.showSettingsPanel() }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.showSettingsPanel() }
+        }
     }
 
     @objc private func enableGlobalShortcut() {
@@ -237,9 +264,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func showSettingsPanel() {
+    @MainActor private func showSettingsPanel() {
         globalHotKey?.isSuspended = true
+        desktopVoice.setSuspended(true)
         defer {
+            desktopVoice.setSuspended(false)
+            desktopVoice.reload()
+            notchUX.reload()
             globalHotKey?.isSuspended = false
             globalHotKey?.start()
         }
@@ -714,6 +745,36 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let captureHint = helpText("Capture a screenshot. Click to record; Escape cancels.")
         objc_setAssociatedObject(stack, "captureRecorder", captureRecorder, .OBJC_ASSOCIATION_RETAIN)
 
+        let voiceSettings = OpenSuiteConfig.snapshot(from: .standard)
+        let dictationToggle = NSButton(checkboxWithTitle: "Enable system-wide dictation", target: nil, action: nil)
+        dictationToggle.state = voiceSettings.dictationEnabled ? .on : .off
+        let dictationModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        dictationModePopup.addItems(withTitles: ["Toggle", "Push to talk"])
+        dictationModePopup.selectItem(at: voiceSettings.dictationMode == .pushToTalk ? 1 : 0)
+        let dictationModeRow = formRow("Dictation", controls: [dictationModePopup])
+        let aiCleanupToggle = NSButton(checkboxWithTitle: "AI cleanup after local Whisper", target: nil, action: nil)
+        aiCleanupToggle.state = voiceSettings.voiceAICleanup ? .on : .off
+        let actionToggle = NSButton(checkboxWithTitle: "Enable cursor-context voice-to-action", target: nil, action: nil)
+        actionToggle.state = voiceSettings.voiceActionEnabled ? .on : .off
+        let screenToggle = NSButton(checkboxWithTitle: "Include screen context for voice-to-action", target: nil, action: nil)
+        screenToggle.state = voiceSettings.voiceScreenContext ? .on : .off
+        let dictationRecorder = ShortcutRecorder(storagePrefix: "dictationShortcut", defaultShortcut: .defaultDictation, requiresKey: true)
+        let dictationShortcutRow = formRow("Dictate", controls: [dictationRecorder.field])
+        let actionRecorder = ShortcutRecorder(storagePrefix: "voiceActionShortcut", defaultShortcut: .defaultVoiceAction, requiresKey: true)
+        let actionShortcutRow = formRow("Act", controls: [actionRecorder.field])
+        let voiceHint = helpText("Dictation inserts cleaned speech into the focused field. Voice-to-action reads the selection and optional screen, then rewrites, drafts, points at UI, updates the task list, or answers in the overlay. Both stay off until enabled. Optional OpenSuite settings live in ~/.config/opensuite/config.json.")
+        objc_setAssociatedObject(stack, "dictationRecorder", dictationRecorder, .OBJC_ASSOCIATION_RETAIN)
+        objc_setAssociatedObject(stack, "actionRecorder", actionRecorder, .OBJC_ASSOCIATION_RETAIN)
+
+        let hoverToggle = NSButton(checkboxWithTitle: "Show notch hover line", target: nil, action: nil)
+        hoverToggle.state = voiceSettings.notchHoverLineEnabled ? .on : .off
+        let taskToggle = NSButton(checkboxWithTitle: "Enable notch task list", target: nil, action: nil)
+        taskToggle.state = voiceSettings.taskListEnabled ? .on : .off
+        let handsToggle = NSButton(checkboxWithTitle: "Enable Hands mode (off by default)", target: nil, action: nil)
+        handsToggle.state = voiceSettings.handsModeEnabled ? .on : .off
+        let notchHint = helpText("The hover line hugs the MacBook notch, retracts when idle, and expands when the mouse approaches. Click the line to open chat; click the chevron for tasks. Overlays stay hidden from screen sharing while stealth mode is on.")
+        let handsHint = helpText("Hands mode is gated. When enabled, voice-to-action may open TextEdit or Notes and type a drafted checklist after you confirm. Other apps, sending mail, and shell commands stay blocked.")
+
         let sysLabel = NSTextField(labelWithString: "System prompt")
         sysLabel.font = .systemFont(ofSize: 13, weight: .medium)
         let sysTextView = NSTextView()
@@ -807,6 +868,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addSection("Shortcuts")
         for view in [shortcutRow, shortcutHint, captureRow, captureHint, toggleRow, toggleHint] { addFormView(view) }
         for row in [shortcutRow, captureRow, toggleRow] { stack.setCustomSpacing(4, after: row) }
+        addSection("Voice")
+        for view in [dictationToggle, dictationModeRow, dictationShortcutRow, aiCleanupToggle, actionToggle, screenToggle, actionShortcutRow, voiceHint] {
+            addFormView(view)
+        }
+        addSection("Notch")
+        for view in [hoverToggle, taskToggle, notchHint, handsToggle, handsHint] {
+            addFormView(view)
+        }
         addSection("Prompts")
         addFormView(sysRow)
         addFormView(shotRow)
@@ -855,6 +924,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     UserDefaults.standard.set(openCodeModelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "openCodeModelOverride")
                 }
                 if !selected.isEmpty { UserDefaults.standard.set(selected, forKey: newCfg.selectedModelKey) }
+                var voice = GhostbarVoiceSettings.defaults
+                voice.dictationEnabled = dictationToggle.state == .on
+                voice.dictationMode = dictationModePopup.indexOfSelectedItem == 1 ? .pushToTalk : .toggle
+                voice.voiceAICleanup = aiCleanupToggle.state == .on
+                voice.voiceActionEnabled = actionToggle.state == .on
+                voice.voiceScreenContext = screenToggle.state == .on
+                voice.stealthMode = true
+                voice.notchHoverLineEnabled = hoverToggle.state == .on
+                voice.taskListEnabled = taskToggle.state == .on
+                voice.handsModeEnabled = handsToggle.state == .on
+                UserDefaults.standard.set(voice.dictationEnabled, forKey: "dictationEnabled")
+                UserDefaults.standard.set(voice.dictationMode.rawValue, forKey: "dictationMode")
+                UserDefaults.standard.set(voice.voiceAICleanup, forKey: "voiceAICleanup")
+                UserDefaults.standard.set(voice.voiceActionEnabled, forKey: "voiceActionEnabled")
+                UserDefaults.standard.set(voice.voiceScreenContext, forKey: "voiceScreenContext")
+                UserDefaults.standard.set(voice.notchHoverLineEnabled, forKey: "notchHoverLineEnabled")
+                UserDefaults.standard.set(voice.taskListEnabled, forKey: "taskListEnabled")
+                UserDefaults.standard.set(voice.handsModeEnabled, forKey: "handsModeEnabled")
+                try? OpenSuiteConfig.writeGhostbar(voice)
+                if voice.dictationEnabled || voice.voiceActionEnabled || voice.handsModeEnabled, !AccessibilityBridge.isTrusted {
+                    AccessibilityBridge.requestTrust()
+                }
                 saved = true
                 NSApp.stopModal()
             } catch {
@@ -958,6 +1049,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             chatWindow?.webView.sendScreenshotPrompt()
             chatWindow?.webView.sendSavedModel()
             chatWindow?.webView.fetchModels()
+            desktopVoice.reload()
+            notchUX.reload()
         }
     }
 
