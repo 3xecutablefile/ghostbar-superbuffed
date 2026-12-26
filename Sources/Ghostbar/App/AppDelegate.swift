@@ -241,7 +241,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Defer so the status menu finishes closing before the modal starts —
         // calling runModal inside a menu action handler corrupts AppKit's
         // menu-tracking state and leaves items grayed afterward.
-        DispatchQueue.main.async { [weak self] in self?.showSettingsPanel() }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.showSettingsPanel() }
+        }
     }
 
     @objc private func enableGlobalShortcut() {
@@ -252,7 +254,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func showSettingsPanel() {
+    @MainActor private func showSettingsPanel() {
         globalHotKey?.isSuspended = true
         desktopVoice.setSuspended(true)
         defer {
