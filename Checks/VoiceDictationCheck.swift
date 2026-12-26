@@ -101,6 +101,12 @@ struct VoiceDictationCheck {
         require(VoiceActionRouter.plan(utterance: "send this email now", selectedText: "Hi", appName: "Mail").kind == .refuse,
                 "Outbound send actions are refused")
         require(VoiceActionRouter.isQuestion("how should I reply to this?"), "Question detection")
+        require(VoiceActionRouter.plan(utterance: "Where's unmute?", selectedText: "", appName: "zoom.us").kind == .point,
+                "Spatial UI questions draw a pointer")
+        require(VoiceActionRouter.plan(utterance: "Add 'finish the video' to my list", selectedText: "", appName: "Notes").kind == .taskAdd,
+                "Voice can add a notch task")
+        require(VoiceActionRouter.plan(utterance: "open TextEdit and type a checklist: milk", selectedText: "", appName: "Finder").kind == .hands,
+                "Hands utterances are classified separately from answers")
     }
 
     static func checkInjection() {

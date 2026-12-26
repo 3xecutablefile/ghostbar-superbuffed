@@ -52,6 +52,12 @@ local configuration.
   transcription can insert cleaned text into the focused app, or a spoken command
   can rewrite a selection, draft a reply, or answer in the stealth overlay. Details
   are in [docs/VoiceDictation.md](docs/VoiceDictation.md).
+- **Notch hover line**, **Where's X? pointer**, and a **notch task list**. A thin
+  white line hugs the MacBook notch, retracts when idle, and expands as the mouse
+  approaches. Spatial questions draw a stealth pointer at the matching control.
+  Tasks persist in `~/.config/opensuite/` and Application Support. Optional
+  **Hands mode** stays off until you enable it. Details are in
+  [docs/NotchUX.md](docs/NotchUX.md).
 - **Capture** in the composer takes a screenshot and attaches it for review.
   **Quickcapture** captures and immediately sends the new screenshot with your
   configured screenshot prompt (or a general screenshot-reading prompt). It uses
@@ -297,9 +303,11 @@ Transcription fills the input box; press Enter to send it.
 Optional **system-wide dictation** and **voice-to-action** use the same local
 Whisper pipeline. Enable them in **Settings → Voice**. Dictation inserts cleaned
 text into the focused field of any app. Voice-to-action reads the current
-selection and optional screen context, then rewrites, drafts, or answers in the
-overlay. Both modes need Microphone access; inserting or reading another app's
-text needs Accessibility. They stay off until you enable them.
+selection and optional screen context, then rewrites, drafts, points at a
+control, updates the notch task list, or answers in the overlay. Both modes need
+Microphone access; inserting or reading another app's text needs Accessibility.
+They stay off until you enable them. Notch hover, the task list, and gated Hands
+mode are described in [docs/NotchUX.md](docs/NotchUX.md).
 
 | Action | Default Shortcut |
 |---|---|

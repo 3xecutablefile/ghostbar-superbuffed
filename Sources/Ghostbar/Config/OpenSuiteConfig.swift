@@ -12,6 +12,9 @@ struct GhostbarVoiceSettings: Equatable {
     var voiceActionEnabled = false
     var voiceScreenContext = true
     var stealthMode = true
+    var notchHoverLineEnabled = true
+    var taskListEnabled = true
+    var handsModeEnabled = HandsAllowlist.defaultsEnabled
 
     static let defaults = GhostbarVoiceSettings()
 }
@@ -69,12 +72,22 @@ enum OpenSuiteConfig {
         if let value = defaults["opensuiteStealthMode"] as? Bool { settings.stealthMode = value }
         else if let value = bool(shared?["stealthMode"]) { settings.stealthMode = value }
 
+        if let value = defaults["notchHoverLineEnabled"] as? Bool { settings.notchHoverLineEnabled = value }
+        else if let value = bool(ghostbar?["notchHoverLineEnabled"]) { settings.notchHoverLineEnabled = value }
+
+        if let value = defaults["taskListEnabled"] as? Bool { settings.taskListEnabled = value }
+        else if let value = bool(ghostbar?["taskListEnabled"]) { settings.taskListEnabled = value }
+
+        if let value = defaults["handsModeEnabled"] as? Bool { settings.handsModeEnabled = value }
+        else if let value = bool(ghostbar?["handsModeEnabled"]) { settings.handsModeEnabled = value }
+
         return settings
     }
 
     static func snapshot(from defaults: UserDefaults, suiteURL: URL = defaultURL) -> GhostbarVoiceSettings {
         var stored: [String: Any] = [:]
-        for key in ["dictationEnabled", "voiceAICleanup", "voiceActionEnabled", "voiceScreenContext", "opensuiteStealthMode"] {
+        for key in ["dictationEnabled", "voiceAICleanup", "voiceActionEnabled", "voiceScreenContext",
+                    "opensuiteStealthMode", "notchHoverLineEnabled", "taskListEnabled", "handsModeEnabled"] {
             if defaults.object(forKey: key) != nil { stored[key] = defaults.bool(forKey: key) }
         }
         if let mode = defaults.string(forKey: "dictationMode") { stored["dictationMode"] = mode }
@@ -99,6 +112,9 @@ enum OpenSuiteConfig {
         ghostbar["voiceAICleanup"] = settings.voiceAICleanup
         ghostbar["voiceActionEnabled"] = settings.voiceActionEnabled
         ghostbar["voiceScreenContext"] = settings.voiceScreenContext
+        ghostbar["notchHoverLineEnabled"] = settings.notchHoverLineEnabled
+        ghostbar["taskListEnabled"] = settings.taskListEnabled
+        ghostbar["handsModeEnabled"] = settings.handsModeEnabled
         root["ghostbar"] = ghostbar
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])

@@ -18,8 +18,11 @@ Enable **cursor-context voice-to-action**. Hold or press **Control+Option+Comman
 - rewrites the selection in place
 - drafts a reply without sending it
 - answers in the stealth notch overlay
+- points at a named on-screen control ("Where's unmute?")
+- adds a spoken item to the notch task list
 - copies the selection or opens chat
 - refuses destructive or outbound send commands
+- runs Hands mode actions only when that Settings toggle is on and you confirm
 
 OpenCode requests keep the existing deny-all tool rule. Screen capture runs only when Screen Recording is already allowed and **Include screen context** is on.
 

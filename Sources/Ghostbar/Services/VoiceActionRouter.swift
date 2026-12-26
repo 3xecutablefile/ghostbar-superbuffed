@@ -8,6 +8,10 @@ enum VoiceActionKind: String {
     case openChat
     case insert
     case refuse
+    case point
+    case taskAdd
+    case taskShow
+    case hands
 }
 
 struct VoiceActionPlan: Equatable {
@@ -29,6 +33,18 @@ enum VoiceActionRouter {
         guard !instruction.isEmpty else { return VoiceActionPlan(kind: .answer, instruction: instruction) }
         if unsafe.contains(where: { lowered.contains($0) }) {
             return VoiceActionPlan(kind: .refuse, instruction: instruction)
+        }
+        if SpatialQuery.isSpatial(instruction) {
+            return VoiceActionPlan(kind: .point, instruction: instruction)
+        }
+        if let command = TaskCommand.parse(instruction) {
+            switch command {
+            case .add: return VoiceActionPlan(kind: .taskAdd, instruction: instruction)
+            case .show: return VoiceActionPlan(kind: .taskShow, instruction: instruction)
+            }
+        }
+        if HandsAllowlist.isHandsUtterance(instruction) {
+            return VoiceActionPlan(kind: .hands, instruction: instruction)
         }
         if matches(lowered, ["copy that", "copy this", "copy the selection", "copy selected"]) {
             return VoiceActionPlan(kind: .copy, instruction: instruction)
