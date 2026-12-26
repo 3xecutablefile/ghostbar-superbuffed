@@ -4,6 +4,11 @@ A modified version of [rbc33/Ghostbar](https://github.com/rbc33/Ghostbar), with
 independent web search, direct page retrieval, streaming answers, and clickable sources.
 The original Swift/AppKit app and its Git history are retained.
 
+Ghostbar Superbuffed is part of the modular **OpenSuite** macOS ecosystem, alongside
+[OpenPad](https://github.com/3xecutablefile/Openpad). Shared optional settings live in
+`~/.config/opensuite/config.json`. If that file is absent, Ghostbar keeps its existing
+local configuration.
+
 ## What This Fork Adds
 
 - **Web: on/off** beside the message box. On searches DuckDuckGo, fetches readable
@@ -43,6 +48,10 @@ The original Swift/AppKit app and its Git history are retained.
   neutral glass. Keyboard/session hints live in **More (•••)**.
   Window fades, menu entrances, message/attachment arrivals, and button feedback
   use brief animations and respect macOS Reduce Motion.
+- **System-wide dictation** and **cursor-context voice-to-action**. Local Whisper
+  transcription can insert cleaned text into the focused app, or a spoken command
+  can rewrite a selection, draft a reply, or answer in the stealth overlay. Details
+  are in [docs/VoiceDictation.md](docs/VoiceDictation.md).
 - **Capture** in the composer takes a screenshot and attaches it for review.
   **Quickcapture** captures and immediately sends the new screenshot with your
   configured screenshot prompt (or a general screenshot-reading prompt). It uses
@@ -285,11 +294,20 @@ another model is not already present in a higher-priority search directory.
 Allow Microphone permission for voice and Screen Recording permission for capture.
 Transcription fills the input box; press Enter to send it.
 
+Optional **system-wide dictation** and **voice-to-action** use the same local
+Whisper pipeline. Enable them in **Settings → Voice**. Dictation inserts cleaned
+text into the focused field of any app. Voice-to-action reads the current
+selection and optional screen context, then rewrites, drafts, or answers in the
+overlay. Both modes need Microphone access; inserting or reading another app's
+text needs Accessibility. They stay off until you enable them.
+
 | Action | Default Shortcut |
 |---|---|
 | Show/hide chat | Control+Option+Command+G |
 | Start/stop microphone, with chat focused | Press and release Command+Option |
 | Capture screenshot, with chat focused | Press and release Command+Shift |
+| System-wide dictation, when enabled | Control+Option+Command+D |
+| Voice-to-action, when enabled | Control+Option+Command+V |
 | Send / new line | Enter / Shift+Enter |
 | New chat / find in chat | Command+N / Command+F |
 | Attach files / stop response | Command+O / Command+. |
@@ -405,6 +423,10 @@ is missing, rather than accepting a wallpaper-only image as a successful capture
   model API key.
 - Whisper audio transcription and document text extraction run locally. Chat uses
   system fonts and bundled math fonts; it makes no Google Fonts/CDN requests.
+- System-wide dictation keeps audio on this Mac. Optional AI cleanup and
+  voice-to-action send the transcript, selection, and optional screenshot to your
+  chosen model, the same providers used by chat. OpenSuite reads
+  `~/.config/opensuite/config.json` only when that file exists.
 
 ## Check the Changes
 
@@ -432,7 +454,9 @@ handling in WKWebView, rendered math/code, raw copy, attachment formats/limits,
 provider payloads, clipboard/drop import bridges, and attachment history/retries.
 They also cover elevated Pin state/restoration, real native hotkey registration
 and conflicts, native/tap routing, repeat suppression, rebinding, suspension, and
-cleanup without requesting permissions.
+cleanup without requesting permissions. Voice dictation checks cover OpenSuite
+fallback/merge, local transcript cleanup, safe action routing, paste fallback,
+and the new default shortcuts.
 Checks use fixture files and captured requests, with no provider calls. Physical
 keyboard/Finder gestures and live provider acceptance are separate integration checks.
 Search fixtures cover URL/query decoding, page extraction, result deduplication,
@@ -470,7 +494,16 @@ for native material, concentric corners, and readable content, plus its
 Desktop interaction references include [ChatGPT's companion window and keyboard controls](https://help.openai.com/en/articles/9703738-chatgpt-macos-app-release-notes)
 and [Raycast AI Chat's code/attachment interactions](https://manual.raycast.com/ai/ai-chat).
 
+## OpenSuite
+
+Ghostbar Superbuffed is a modular OpenSuite app. It can share optional settings
+with other OpenSuite tools through `~/.config/opensuite/config.json` and keeps
+working when that file is missing. Companion app:
+[OpenPad](https://github.com/3xecutablefile/Openpad). Repository metadata is in
+`opensuite.json`.
+
 ## Upstream
+
 
 Original project: [rbc33/Ghostbar](https://github.com/rbc33/Ghostbar).
 This fork started at upstream commit `7d895c0`.

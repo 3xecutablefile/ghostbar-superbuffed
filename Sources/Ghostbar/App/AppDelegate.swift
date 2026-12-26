@@ -6,6 +6,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var globalHotKey: GlobalHotKey?
     private let appUpdater = AppUpdater()
     @MainActor private lazy var voice = VoiceAssistant()
+    @MainActor private lazy var desktopVoice = DesktopVoice()
     private var statusMenuIsOpen = false
     private var menuRebuildPending = false
 
@@ -14,6 +15,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appUpdater.onStateChange = { [weak self] in self?.refreshUpdateMenuItems() }
         appUpdater.start()
         voice.start()
+        desktopVoice.chatIsRecording = { [weak self] in self?.chatWindow?.webView.isRecording == true }
+        desktopVoice.openChat = { [weak self] in self?.toggleChat() }
+        desktopVoice.start()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem?.button {
             button.title = "⬡"
@@ -37,6 +41,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         voice.stop()
+        desktopVoice.stop()
         globalHotKey?.stop()
         chatWindow?.webView.cancelResponse()
         OpenCodeProcess.cancelAll()
@@ -111,6 +116,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @MainActor @objc private func configureVoice() { voice.configure() }
+    @MainActor @objc private func startDictation() { desktopVoice.beginDictation() }
+    @MainActor @objc private func startVoiceAction() { desktopVoice.beginAction() }
 
     func buildMenu() {
         guard !statusMenuIsOpen else { menuRebuildPending = true; return }
@@ -130,6 +137,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         voiceItem.target = self
         voiceItem.isEnabled = true
         menu.addItem(voiceItem)
+        let dictationItem = NSMenuItem(title: "Start Dictation", action: #selector(startDictation), keyEquivalent: "")
+        dictationItem.target = self
+        dictationItem.isEnabled = true
+        menu.addItem(dictationItem)
+        let actionItem = NSMenuItem(title: "Voice to Action", action: #selector(startVoiceAction), keyEquivalent: "")
+        actionItem.target = self
+        actionItem.isEnabled = true
+        menu.addItem(actionItem)
         if let hotKey = globalHotKey {
             let available = hotKey.isGlobalAvailable || hotKey.isSuspended
             let title = hotKey.isSuspended ? "Shortcut paused in Settings" : available
@@ -239,7 +254,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func showSettingsPanel() {
         globalHotKey?.isSuspended = true
+        desktopVoice.setSuspended(true)
         defer {
+            desktopVoice.setSuspended(false)
+            desktopVoice.reload()
             globalHotKey?.isSuspended = false
             globalHotKey?.start()
         }
@@ -714,6 +732,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let captureHint = helpText("Capture a screenshot. Click to record; Escape cancels.")
         objc_setAssociatedObject(stack, "captureRecorder", captureRecorder, .OBJC_ASSOCIATION_RETAIN)
 
+        let voiceSettings = OpenSuiteConfig.snapshot(from: .standard)
+        let dictationToggle = NSButton(checkboxWithTitle: "Enable system-wide dictation", target: nil, action: nil)
+        dictationToggle.state = voiceSettings.dictationEnabled ? .on : .off
+        let dictationModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        dictationModePopup.addItems(withTitles: ["Toggle", "Push to talk"])
+        dictationModePopup.selectItem(at: voiceSettings.dictationMode == .pushToTalk ? 1 : 0)
+        let dictationModeRow = formRow("Dictation", controls: [dictationModePopup])
+        let aiCleanupToggle = NSButton(checkboxWithTitle: "AI cleanup after local Whisper", target: nil, action: nil)
+        aiCleanupToggle.state = voiceSettings.voiceAICleanup ? .on : .off
+        let actionToggle = NSButton(checkboxWithTitle: "Enable cursor-context voice-to-action", target: nil, action: nil)
+        actionToggle.state = voiceSettings.voiceActionEnabled ? .on : .off
+        let screenToggle = NSButton(checkboxWithTitle: "Include screen context for voice-to-action", target: nil, action: nil)
+        screenToggle.state = voiceSettings.voiceScreenContext ? .on : .off
+        let dictationRecorder = ShortcutRecorder(storagePrefix: "dictationShortcut", defaultShortcut: .defaultDictation, requiresKey: true)
+        let dictationShortcutRow = formRow("Dictate", controls: [dictationRecorder.field])
+        let actionRecorder = ShortcutRecorder(storagePrefix: "voiceActionShortcut", defaultShortcut: .defaultVoiceAction, requiresKey: true)
+        let actionShortcutRow = formRow("Act", controls: [actionRecorder.field])
+        let voiceHint = helpText("Dictation inserts cleaned speech into the focused field. Voice-to-action reads the selection and optional screen, then rewrites, drafts, or answers in the overlay. Both stay off until enabled. Optional OpenSuite settings live in ~/.config/opensuite/config.json.")
+        objc_setAssociatedObject(stack, "dictationRecorder", dictationRecorder, .OBJC_ASSOCIATION_RETAIN)
+        objc_setAssociatedObject(stack, "actionRecorder", actionRecorder, .OBJC_ASSOCIATION_RETAIN)
+
         let sysLabel = NSTextField(labelWithString: "System prompt")
         sysLabel.font = .systemFont(ofSize: 13, weight: .medium)
         let sysTextView = NSTextView()
@@ -807,6 +846,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addSection("Shortcuts")
         for view in [shortcutRow, shortcutHint, captureRow, captureHint, toggleRow, toggleHint] { addFormView(view) }
         for row in [shortcutRow, captureRow, toggleRow] { stack.setCustomSpacing(4, after: row) }
+        addSection("Voice")
+        for view in [dictationToggle, dictationModeRow, dictationShortcutRow, aiCleanupToggle, actionToggle, screenToggle, actionShortcutRow, voiceHint] {
+            addFormView(view)
+        }
         addSection("Prompts")
         addFormView(sysRow)
         addFormView(shotRow)
@@ -855,6 +898,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     UserDefaults.standard.set(openCodeModelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "openCodeModelOverride")
                 }
                 if !selected.isEmpty { UserDefaults.standard.set(selected, forKey: newCfg.selectedModelKey) }
+                var voice = GhostbarVoiceSettings.defaults
+                voice.dictationEnabled = dictationToggle.state == .on
+                voice.dictationMode = dictationModePopup.indexOfSelectedItem == 1 ? .pushToTalk : .toggle
+                voice.voiceAICleanup = aiCleanupToggle.state == .on
+                voice.voiceActionEnabled = actionToggle.state == .on
+                voice.voiceScreenContext = screenToggle.state == .on
+                voice.stealthMode = true
+                UserDefaults.standard.set(voice.dictationEnabled, forKey: "dictationEnabled")
+                UserDefaults.standard.set(voice.dictationMode.rawValue, forKey: "dictationMode")
+                UserDefaults.standard.set(voice.voiceAICleanup, forKey: "voiceAICleanup")
+                UserDefaults.standard.set(voice.voiceActionEnabled, forKey: "voiceActionEnabled")
+                UserDefaults.standard.set(voice.voiceScreenContext, forKey: "voiceScreenContext")
+                try? OpenSuiteConfig.writeGhostbar(voice)
+                if voice.dictationEnabled || voice.voiceActionEnabled, !AccessibilityBridge.isTrusted {
+                    AccessibilityBridge.requestTrust()
+                }
                 saved = true
                 NSApp.stopModal()
             } catch {
@@ -958,6 +1017,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             chatWindow?.webView.sendScreenshotPrompt()
             chatWindow?.webView.sendSavedModel()
             chatWindow?.webView.fetchModels()
+            desktopVoice.reload()
         }
     }
 

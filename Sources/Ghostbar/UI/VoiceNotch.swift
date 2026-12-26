@@ -8,6 +8,10 @@ final class VoiceNotch {
         case thinking = "Checking screen and web"
         case answering = "Answering"
         case speaking = "Speaking"
+        case transcribing = "Transcribing"
+        case cleaning = "Cleaning up"
+        case inserting = "Inserting"
+        case acting = "Working"
         case done = "Answer"
         case error = "Voice assistant unavailable"
 
