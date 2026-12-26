@@ -54,16 +54,21 @@ enum DictationCleanup {
 
     private static func punctuate(_ text: String) -> String {
         guard !text.isEmpty else { return "" }
+        let chars = Array(text)
         var output = ""
         var capitalize = true
-        for character in text {
+        for (index, character) in chars.enumerated() {
             if capitalize, character.isLetter {
                 output.append(contentsOf: String(character).uppercased())
                 capitalize = false
             } else {
                 output.append(character)
             }
-            if ".!?".contains(character) { capitalize = true }
+            // Dots inside filenames, versions, and paths are not sentence boundaries.
+            if ".!?".contains(character) {
+                let next = index + 1 < chars.count ? chars[index + 1] : nil
+                if next == nil || next?.isWhitespace == true { capitalize = true }
+            }
         }
         if let last = output.last, last.isLetter || last.isNumber, output.contains(" ") {
             output.append(".")

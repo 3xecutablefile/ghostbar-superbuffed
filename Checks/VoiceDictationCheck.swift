@@ -75,8 +75,10 @@ struct VoiceDictationCheck {
 
         let technical = DictationCleanup.local("please check Ghostbar Superbuffed and the ggml-small.en model in ~/.ollama-chat")
         require(technical.contains("Ghostbar"), "Product names are preserved")
-        require(technical.contains("ggml-small.en"), "Model filenames are preserved")
-        require(technical.contains("~/.ollama-chat"), "Paths are preserved")
+        require(technical.contains("ggml-small.en"), "Model filenames are preserved: \(technical)")
+        require(technical.contains("~/.ollama-chat"), "Paths are preserved: \(technical)")
+        require(DictationCleanup.local("hello. next sentence").contains("Next"),
+                "A period followed by a space still starts a new sentence")
         require(DictationCleanup.looksTechnical("OpenCode"), "CamelCase tokens are technical")
         require(DictationCleanup.looksTechnical("API"), "Acronyms are technical")
         require(DictationCleanup.local("I like this approach").contains("like"), "The verb like is kept")
