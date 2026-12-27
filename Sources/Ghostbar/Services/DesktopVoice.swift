@@ -6,8 +6,11 @@ final class DesktopVoice {
     private let recorder = AudioRecorder()
     private let notch = VoiceNotch()
     private let hotKey = VoiceHotKey()
+    private let fnHold = FnHoldMonitor()
     private var settings = GhostbarVoiceSettings.defaults
     private var recording: VoiceHotKey.Mode?
+    private var fnHoldSession = false
+    private var fnKeyHeld = false
     private var task: Task<Void, Never>?
     private var generation = UUID()
     var chatIsRecording: () -> Bool = { false }
@@ -19,23 +22,29 @@ final class DesktopVoice {
         hotKey.onPress = { [weak self] mode in self?.press(mode) }
         hotKey.onRelease = { [weak self] mode in self?.release(mode) }
         hotKey.start()
+        fnHold.onStart = { [weak self] in self?.fnHoldPressed() }
+        fnHold.onStop = { [weak self] in self?.fnHoldReleased() }
+        fnHold.start()
         notch.onDismiss = { [weak self] in self?.cancel() }
     }
 
     func stop() {
         cancel()
         hotKey.stop()
+        fnHold.stop()
         notch.hide()
     }
 
     func setSuspended(_ suspended: Bool) {
         hotKey.isSuspended = suspended
+        fnHold.isSuspended = suspended
         if suspended { cancel() }
     }
 
     func reload() {
         settings = OpenSuiteConfig.snapshot(from: .standard)
         hotKey.reload()
+        fnHold.reload()
     }
 
     func beginDictation() {
@@ -45,7 +54,33 @@ final class DesktopVoice {
         if recording == .action { release(.action) } else { press(.action) }
     }
 
+    private func fnHoldPressed() {
+        settings = OpenSuiteConfig.snapshot(from: .standard)
+        let mode: VoiceHotKey.Mode
+        switch settings.fnHoldMode {
+        case .off: return
+        case .action: mode = .action
+        case .dictation: mode = .dictation
+        }
+        fnHoldSession = true
+        fnKeyHeld = true
+        press(mode)
+        if recording == nil && !fnKeyHeld { fnHoldSession = false }
+    }
+
+    private func fnHoldReleased() {
+        fnKeyHeld = false
+        guard fnHoldSession else { return }
+        fnHoldSession = false
+        if let recording {
+            release(recording)
+        } else {
+            cancel()
+        }
+    }
+
     private func press(_ mode: VoiceHotKey.Mode) {
+        if !fnKeyHeld { fnHoldSession = false }
         settings = OpenSuiteConfig.snapshot(from: .standard)
         if mode == .dictation && !settings.dictationEnabled {
             showError("Enable system-wide dictation in Settings first.")
@@ -75,8 +110,10 @@ final class DesktopVoice {
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
                 DispatchQueue.main.async {
-                    if granted { self?.startRecording(mode) }
-                    else { self?.showError("Microphone permission denied.") }
+                    guard let self else { return }
+                    if self.fnHoldSession && !self.fnKeyHeld { return }
+                    if granted { self.startRecording(mode) }
+                    else { self.showError("Microphone permission denied.") }
                 }
             }
         default:
@@ -85,6 +122,7 @@ final class DesktopVoice {
     }
 
     private func startRecording(_ mode: VoiceHotKey.Mode) {
+        if fnHoldSession && !fnKeyHeld { return }
         if !AccessibilityBridge.isTrusted {
             AccessibilityBridge.requestTrust()
             showError("Allow Accessibility so Ghostbar can read the focused field and insert text.")
@@ -350,6 +388,8 @@ final class DesktopVoice {
             recorder.stop()
             recording = nil
         }
+        fnHoldSession = false
+        fnKeyHeld = false
         notch.hide()
         notchUX?.dismissPointer()
     }

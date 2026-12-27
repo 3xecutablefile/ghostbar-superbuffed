@@ -306,7 +306,11 @@ text into the focused field of any app. Voice-to-action reads the current
 selection and optional screen context, then rewrites, drafts, points at a
 control, updates the notch task list, or answers in the overlay. Both modes need
 Microphone access; inserting or reading another app's text needs Accessibility.
-They stay off until you enable them. Notch hover, the task list, and gated Hands
+They stay off until you enable them. **Hold Fn (Globe) for Voice** is on by
+default as Voice-to-Action: hold Fn for about 200 ms to talk, then release.
+Fn chords such as Fn+F1 still cancel the hold and keep their normal macOS
+behavior. If Fn opens the Emoji picker, set **System Settings → Keyboard →
+Press 🌐 key to → Do Nothing**. Notch hover, the task list, and gated Hands
 mode are described in [docs/NotchUX.md](docs/NotchUX.md).
 
 | Action | Default Shortcut |
@@ -316,6 +320,7 @@ mode are described in [docs/NotchUX.md](docs/NotchUX.md).
 | Capture screenshot, with chat focused | Press and release Command+Shift |
 | System-wide dictation, when enabled | Control+Option+Command+D |
 | Voice-to-action, when enabled | Control+Option+Command+V |
+| Hold Fn (Globe) push-to-talk, when enabled | Hold Fn, then release |
 | Send / new line | Enter / Shift+Enter |
 | New chat / find in chat | Command+N / Command+F |
 | Attach files / stop response | Command+O / Command+. |
@@ -464,7 +469,7 @@ They also cover elevated Pin state/restoration, real native hotkey registration
 and conflicts, native/tap routing, repeat suppression, rebinding, suspension, and
 cleanup without requesting permissions. Voice dictation checks cover OpenSuite
 fallback/merge, local transcript cleanup, safe action routing, paste fallback,
-and the new default shortcuts.
+the default shortcuts, and the Hold-Fn debounce/cancel/release state machine.
 Checks use fixture files and captured requests, with no provider calls. Physical
 keyboard/Finder gestures and live provider acceptance are separate integration checks.
 Search fixtures cover URL/query decoding, page extraction, result deduplication,

@@ -12,9 +12,11 @@ swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
   Sources/Ghostbar/Services/DictationCleanup.swift Sources/Ghostbar/Services/VoiceActionRouter.swift \
   Sources/Ghostbar/Services/SpatialQuery.swift Sources/Ghostbar/Services/TaskListStore.swift \
   Sources/Ghostbar/Services/HandsAllowlist.swift \
-  Sources/Ghostbar/Config/RecordingShortcut.swift Checks/VoiceDictationCheck.swift -o .build/checks/voice-dictation
+  Sources/Ghostbar/Config/RecordingShortcut.swift Sources/Ghostbar/Config/FnHoldMachine.swift \
+  Checks/VoiceDictationCheck.swift -o .build/checks/voice-dictation
 .build/checks/voice-dictation
 swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
+  Sources/Ghostbar/Config/FnHoldMachine.swift \
   Sources/Ghostbar/Services/HandsAllowlist.swift Sources/Ghostbar/Services/PointerCoordinateMapper.swift \
   Sources/Ghostbar/Services/TaskListStore.swift Sources/Ghostbar/Services/SpatialQuery.swift \
   Sources/Ghostbar/Services/NotchHoverLayout.swift Checks/NotchUXCheck.swift -o .build/checks/notch-ux
