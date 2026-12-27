@@ -1,10 +1,9 @@
 import AppKit
 
+@MainActor
 enum HandsExecutor {
-    @MainActor
     static var synthesizing = false
 
-    @MainActor
     static func execute(_ action: HandsAction, capture: CaptureGeometry) -> String {
         synthesizing = true
         defer { synthesizing = false }
@@ -33,7 +32,6 @@ enum HandsExecutor {
         }
     }
 
-    @MainActor
     static func resolveQuartzPoint(_ action: HandsAction, capture: CaptureGeometry) -> PointD? {
         let screens = ScreenGeometryCapture.screens()
         if let rect = action.axRect {
@@ -53,7 +51,7 @@ enum HandsExecutor {
         }
         if let app = NSWorkspace.shared.runningApplications.first(where: {
             ($0.localizedName ?? "").localizedCaseInsensitiveCompare(name) == .orderedSame
-        }), let bundle = app.bundleURL {
+        }) {
             app.activate(options: [.activateIgnoringOtherApps])
             return "Activated \(app.localizedName ?? name)."
         }
