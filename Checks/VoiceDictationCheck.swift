@@ -38,6 +38,7 @@ struct VoiceDictationCheck {
         require(fromSuite.dictationEnabled && fromSuite.dictationMode == .pushToTalk, "OpenSuite fills unset Ghostbar keys")
         require(fromSuite.voiceAICleanup, "Shared voiceCleanup applies when Ghostbar has no local value")
         require(fromSuite.fnHoldMode == .action, "Hold Fn defaults to Voice-to-Action")
+        require(fromSuite.fnHoldTrigger == .fnControl, "Push-to-talk defaults to Hold Fn + Control")
 
         let suiteFn: [String: Any] = ["ghostbar": ["fnHoldMode": "dictation"]]
         require(OpenSuiteConfig.resolve(defaults: [:], suite: suiteFn).fnHoldMode == .dictation,
@@ -72,6 +73,8 @@ struct VoiceDictationCheck {
         require((written["apps"] as? [String])?.contains("ghostbar") == true, "Ghostbar is listed in the ecosystem")
         require(OpenSuiteConfig.bool((written["ghostbar"] as? [String: Any])?["dictationEnabled"]) == true, "Ghostbar voice settings are written")
         require((written["ghostbar"] as? [String: Any])?["fnHoldMode"] as? String == "action", "Hold-Fn mode is written to OpenSuite")
+        require((written["ghostbar"] as? [String: Any])?["fnHoldTrigger"] as? String == "fnControl",
+                "Hold Fn + Control is written to OpenSuite")
         try? FileManager.default.removeItem(at: dir)
     }
 
@@ -116,6 +119,8 @@ struct VoiceDictationCheck {
                 "Voice can add a notch task")
         require(VoiceActionRouter.plan(utterance: "open TextEdit and type a checklist: milk", selectedText: "", appName: "Finder").kind == .hands,
                 "Hands utterances are classified separately from answers")
+        require(VoiceActionRouter.plan(utterance: "open Safari and search for weather", selectedText: "", appName: "Finder").kind == .hands,
+                "Hands can target apps beyond TextEdit and Notes")
     }
 
     static func checkInjection() {

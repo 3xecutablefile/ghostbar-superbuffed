@@ -7,13 +7,13 @@ Ghostbar Superbuffed can dictate into any macOS app and run cursor-context voice
 1. Install whisper.cpp and a GGML model, as described in the README.
 2. Open **Settings → Voice**, enable **system-wide dictation**, and allow Microphone and Accessibility.
 3. Focus a text field in any app.
-4. Press **Control+Option+Command+D** to start and press it again to stop, or switch the mode to **Push to talk** and hold the shortcut. You can also set **Hold Fn (Globe) for Voice** to **Dictation** and hold Fn.
+4. Press **Control+Option+Command+D** to start and press it again to stop, or switch the mode to **Push to talk** and hold the shortcut. You can also set the push-to-talk trigger to **Hold Fn + Control** or **Hold Fn** and choose **Dictation**.
 
 Ghostbar records locally, transcribes with Whisper, strips filler words, and inserts the cleaned text through Accessibility. If the focused control rejects Accessibility insertion, Ghostbar pastes and restores the previous clipboard text. Optional **AI cleanup** sends only the transcript to your selected OpenCode or custom model.
 
 ## Voice-to-action
 
-Enable **cursor-context voice-to-action**. Hold or press **Control+Option+Command+V**, or hold **Fn (Globe)** when Hold Fn is set to Voice-to-Action, then speak. Ghostbar reads the frontmost app, selected text, cursor position, and optional screenshot, then:
+Enable **cursor-context voice-to-action**. Hold or press **Control+Option+Command+V**, or hold **Fn + Control** when that is the push-to-talk trigger, then speak. Ghostbar reads the frontmost app, selected text, cursor position, and optional screenshot, then:
 
 - rewrites the selection in place
 - drafts a reply without sending it
@@ -22,17 +22,17 @@ Enable **cursor-context voice-to-action**. Hold or press **Control+Option+Comman
 - adds a spoken item to the notch task list
 - copies the selection or opens chat
 - refuses destructive or outbound send commands
-- runs Hands mode actions only when that Settings toggle is on and you confirm
+- runs Hands mode GUI actions when that Settings toggle is on
 
 OpenCode requests keep the existing deny-all tool rule. Screen capture runs only when Screen Recording is already allowed and **Include screen context** is on.
 
-## Hold Fn (Globe)
+## Hold Fn + Control
 
-**Settings → Voice** includes **Hold Fn (Globe) for Voice**. The default is Voice-to-Action; you can switch it to Dictation or Off. Ghostbar waits about 200 ms after Fn goes down so a quick tap does not start recording. If any other key is pressed while Fn is held, including F-keys, Delete, arrows, and brightness or volume keys, the pending hold is cancelled and the normal macOS Fn combo still runs. Release Fn to stop recording and run the configured action.
+**Settings → Voice** includes **Push to talk**. The default trigger is **Hold Fn + Control**, which avoids conflicting with a single Fn press opening the macOS input-source or emoji picker. You can still choose **Hold Fn**, **Shortcuts only**, or **Off**. The hold action is Voice-to-Action or Dictation.
 
-`⌃⌥⌘D` and `⌃⌥⌘V` keep working alongside Hold Fn. The mode is stored as `fnHoldMode` in `com.local.ghostbar` preferences and in `~/.config/opensuite/config.json` under `ghostbar`.
+Ghostbar waits about 150 ms after Fn + Control go down so a quick tap does not start recording. If any other non-modifier key is pressed during that debounce, the pending hold is cancelled. Single Fn is ignored while Fn + Control is the active trigger. Release either key to stop recording and run the configured action.
 
-If macOS opens the Emoji or Input Source picker when you press Fn, set **System Settings → Keyboard → Press 🌐 key to → Do Nothing**.
+`⌃⌥⌘D` and `⌃⌥⌘V` keep working alongside the hold trigger. The mode is stored as `fnHoldMode` and `fnHoldTrigger` in `com.local.ghostbar` preferences and in `~/.config/opensuite/config.json` under `ghostbar`.
 
 ## OpenSuite
 

@@ -13,14 +13,22 @@ swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
   Sources/Ghostbar/Services/SpatialQuery.swift Sources/Ghostbar/Services/TaskListStore.swift \
   Sources/Ghostbar/Services/HandsAllowlist.swift \
   Sources/Ghostbar/Config/RecordingShortcut.swift Sources/Ghostbar/Config/FnHoldMachine.swift \
+  Sources/Ghostbar/Config/FnControlHoldMachine.swift \
   Checks/VoiceDictationCheck.swift -o .build/checks/voice-dictation
 .build/checks/voice-dictation
 swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
-  Sources/Ghostbar/Config/FnHoldMachine.swift \
+  Sources/Ghostbar/Config/FnHoldMachine.swift Sources/Ghostbar/Config/FnControlHoldMachine.swift \
   Sources/Ghostbar/Services/HandsAllowlist.swift Sources/Ghostbar/Services/PointerCoordinateMapper.swift \
   Sources/Ghostbar/Services/TaskListStore.swift Sources/Ghostbar/Services/SpatialQuery.swift \
   Sources/Ghostbar/Services/NotchHoverLayout.swift Checks/NotchUXCheck.swift -o .build/checks/notch-ux
 .build/checks/notch-ux
+swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
+  Sources/Ghostbar/Config/FnHoldMachine.swift Sources/Ghostbar/Config/FnControlHoldMachine.swift \
+  Sources/Ghostbar/Config/SettingsReset.swift \
+  Sources/Ghostbar/Services/HandsAllowlist.swift Sources/Ghostbar/Services/HandsAction.swift \
+  Sources/Ghostbar/Services/HandsLoop.swift Sources/Ghostbar/Services/PointerCoordinateMapper.swift \
+  Checks/HandsControlCheck.swift -o .build/checks/hands-control
+.build/checks/hands-control
 swiftc -parse-as-library -target "$target" Checks/UpdateArtifactCheck.swift -o .build/checks/update-artifact
 .build/checks/update-artifact
 swiftc -target "$target" Sources/Ghostbar/Services/AppUpdater.swift Checks/AppUpdaterCheck.swift -o .build/checks/app-updater

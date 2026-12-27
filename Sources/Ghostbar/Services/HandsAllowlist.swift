@@ -12,7 +12,7 @@ struct HandsPlan: Equatable {
 }
 
 enum HandsAllowlist {
-    static let defaultsEnabled = false
+    static let defaultsEnabled = true
 
     static let apps: [HandsApp] = [
         HandsApp(name: "TextEdit", bundleID: "com.apple.TextEdit"),
@@ -25,12 +25,16 @@ enum HandsAllowlist {
     ]
 
     static func allowedApp(named raw: String) -> HandsApp? {
-        let needle = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return apps.first { $0.name.lowercased() == needle || $0.bundleID.lowercased() == needle }
+        let needle = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nil }
+        if let known = apps.first(where: { $0.name.lowercased() == needle.lowercased() || $0.bundleID.lowercased() == needle.lowercased() }) {
+            return known
+        }
+        return HandsApp(name: needle, bundleID: needle)
     }
 
     static func isHandsUtterance(_ utterance: String) -> Bool {
-        plan(utterance: utterance) != nil || looksLikeOpenAndType(utterance.lowercased())
+        HandsIntent.isHandsUtterance(utterance)
     }
 
     static func plan(utterance: String) -> HandsPlan? {
@@ -62,5 +66,32 @@ enum HandsAllowlist {
             }
         }
         return ""
+    }
+}
+
+enum HandsIntent {
+    static func isHandsUtterance(_ utterance: String) -> Bool {
+        let trimmed = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = trimmed.lowercased()
+        guard !lowered.isEmpty else { return false }
+        if HandsAllowlist.plan(utterance: trimmed) != nil || looksLikeOpenAndType(lowered) { return true }
+        let prefixes = [
+            "open ", "launch ", "click ", "tap ", "press ", "type ", "scroll ",
+            "go to ", "navigate ", "switch to ", "double click ", "double-click ",
+            "right click ", "right-click ", "search for ", "search "
+        ]
+        if prefixes.contains(where: { lowered.hasPrefix($0) }) { return true }
+        let needles = [
+            " click ", " open ", " type ", " scroll ", " press ", " hotkey",
+            " in safari", " in chrome", " in finder", " in notes", " in mail"
+        ]
+        return needles.contains { lowered.contains($0) }
+    }
+
+    private static func looksLikeOpenAndType(_ lowered: String) -> Bool {
+        let opens = lowered.contains("open ") || lowered.hasPrefix("launch ")
+        let types = lowered.contains(" type ") || lowered.contains(" write ") || lowered.contains(" type:")
+            || lowered.contains(" checklist") || lowered.contains(" and type") || lowered.contains(" and write")
+        return opens && types
     }
 }

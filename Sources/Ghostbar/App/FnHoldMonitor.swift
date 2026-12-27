@@ -8,7 +8,9 @@ final class FnHoldMonitor: @unchecked Sendable {
 
     private let lock = NSLock()
     private var machine = FnHoldMachine()
+    private var chordMachine = FnControlHoldMachine()
     private var mode = FnHoldMode.off
+    private var trigger = FnHoldTrigger.off
     private var suspended = false
     private var debounceWork: DispatchWorkItem?
     private var tap: CFMachPort?
@@ -37,10 +39,12 @@ final class FnHoldMonitor: @unchecked Sendable {
     }
 
     func reload() {
-        let next = OpenSuiteConfig.snapshot(from: .standard).fnHoldMode
+        let snapshot = OpenSuiteConfig.snapshot(from: .standard)
         lock.lock()
-        mode = next
-        let stop = next == .off ? abandonLocked() : nil
+        mode = snapshot.fnHoldMode
+        trigger = snapshot.fnHoldTrigger
+        let enabled = mode != .off && trigger.usesHoldMonitor
+        let stop = enabled ? nil : abandonLocked()
         lock.unlock()
         if stop == .stop {
             DispatchQueue.main.async { [weak self] in self?.onStop?() }
@@ -156,11 +160,15 @@ final class FnHoldMonitor: @unchecked Sendable {
         let flags: NSEvent.EventTypeMask = .flagsChanged
         let keys: NSEvent.EventTypeMask = [.keyDown, .systemDefined]
         localFlags = NSEvent.addLocalMonitorForEvents(matching: flags) { [weak self] event in
-            self?.handleFlags(fnDown: event.modifierFlags.contains(.function), keyCode: Int64(event.keyCode))
+            self?.handleFlags(fnDown: event.modifierFlags.contains(.function),
+                              controlDown: event.modifierFlags.contains(.control),
+                              keyCode: Int64(event.keyCode))
             return event
         }
         globalFlags = NSEvent.addGlobalMonitorForEvents(matching: flags) { [weak self] event in
-            self?.handleFlags(fnDown: event.modifierFlags.contains(.function), keyCode: Int64(event.keyCode))
+            self?.handleFlags(fnDown: event.modifierFlags.contains(.function),
+                              controlDown: event.modifierFlags.contains(.control),
+                              keyCode: Int64(event.keyCode))
         }
         localKeys = NSEvent.addLocalMonitorForEvents(matching: keys) { [weak self] event in
             self?.handleOtherKey()
@@ -191,8 +199,9 @@ final class FnHoldMonitor: @unchecked Sendable {
         }
         if type == .flagsChanged {
             let fnDown = event.flags.contains(.maskSecondaryFn)
+            let controlDown = event.flags.contains(.maskControl)
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-            handleFlags(fnDown: fnDown, keyCode: keyCode)
+            handleFlags(fnDown: fnDown, controlDown: controlDown, keyCode: keyCode)
             return
         }
         if type == .keyDown || type == systemDefined {
@@ -200,14 +209,27 @@ final class FnHoldMonitor: @unchecked Sendable {
         }
     }
 
-    private func handleFlags(fnDown: Bool, keyCode: Int64) {
+    private func handleFlags(fnDown: Bool, controlDown: Bool, keyCode: Int64) {
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
-        let enabled = mode != .off && !suspended
+        let enabled = mode != .off && trigger.usesHoldMonitor && !suspended
         if !enabled {
             let stop = abandonLocked()
             lock.unlock()
             emit(stop)
+            return
+        }
+        if trigger == .fnControl {
+            let wasChord = chordMachine.chordDown
+            let event = chordMachine.handleFlags(fnDown: fnDown, controlDown: controlDown, at: now)
+            if chordMachine.chordDown && !wasChord {
+                scheduleDebounceLocked()
+            }
+            if !chordMachine.chordDown {
+                cancelDebounceLocked()
+            }
+            lock.unlock()
+            emit(event)
             return
         }
         if fnDown {
@@ -237,18 +259,23 @@ final class FnHoldMonitor: @unchecked Sendable {
 
     private func handleOtherKey() {
         lock.lock()
-        guard mode != .off, !suspended, machine.fnDown else {
+        let holding = trigger == .fnControl ? chordMachine.chordDown : machine.fnDown
+        guard mode != .off, trigger.usesHoldMonitor, !suspended, holding else {
             lock.unlock()
             return
         }
-        _ = machine.handleOtherKey()
+        if trigger == .fnControl {
+            _ = chordMachine.handleOtherKey()
+        } else {
+            _ = machine.handleOtherKey()
+        }
         cancelDebounceLocked()
         lock.unlock()
     }
 
     private func scheduleDebounceLocked() {
         cancelDebounceLocked()
-        let delay = machine.debounce
+        let delay = trigger == .fnControl ? chordMachine.debounce : machine.debounce
         let work = DispatchWorkItem { [weak self] in
             self?.fireDebounce()
         }
@@ -259,11 +286,11 @@ final class FnHoldMonitor: @unchecked Sendable {
     private func fireDebounce() {
         lock.lock()
         debounceWork = nil
-        guard mode != .off, !suspended else {
+        guard mode != .off, trigger.usesHoldMonitor, !suspended else {
             lock.unlock()
             return
         }
-        let event = machine.handleDebounceTimer()
+        let event = trigger == .fnControl ? chordMachine.handleDebounceTimer() : machine.handleDebounceTimer()
         lock.unlock()
         emit(event)
     }
@@ -275,8 +302,9 @@ final class FnHoldMonitor: @unchecked Sendable {
 
     private func abandonLocked() -> FnHoldEvent? {
         cancelDebounceLocked()
-        let wasRecording = machine.recording
+        let wasRecording = machine.recording || chordMachine.recording
         machine.reset()
+        chordMachine.reset()
         return wasRecording ? .stop : nil
     }
 

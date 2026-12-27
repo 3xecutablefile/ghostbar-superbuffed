@@ -74,6 +74,34 @@ enum PointerCoordinateMapper {
         return visionNormalizedToAppKit(x: x / width, y: y / height, capture: capture)
     }
 
+    // CGEvent / Quartz uses a top-left origin on the primary display.
+    static func appKitPointToQuartz(_ point: PointD, screens: [ScreenGeometry]) -> PointD {
+        let primaryMaxY = primaryScreen(in: screens)?.frame.maxY ?? 0
+        return PointD(x: point.x, y: primaryMaxY - point.y)
+    }
+
+    static func visionNormalizedToQuartz(x: Double, y: Double, capture: CaptureGeometry, screens: [ScreenGeometry]) -> PointD {
+        appKitPointToQuartz(visionNormalizedToAppKit(x: x, y: y, capture: capture), screens: screens)
+    }
+
+    static func visionPixelToQuartz(x: Double, y: Double, capture: CaptureGeometry, screens: [ScreenGeometry]) -> PointD {
+        appKitPointToQuartz(visionPixelToAppKit(x: x, y: y, capture: capture), screens: screens)
+    }
+
+    static func handsPointToQuartz(x: Double, y: Double, normalized: Bool, capture: CaptureGeometry, screens: [ScreenGeometry]) -> PointD {
+        if normalized {
+            return visionNormalizedToQuartz(x: x, y: y, capture: capture, screens: screens)
+        }
+        if x > 1 || y > 1 {
+            return visionPixelToQuartz(x: x, y: y, capture: capture, screens: screens)
+        }
+        return visionNormalizedToQuartz(x: x, y: y, capture: capture, screens: screens)
+    }
+
+    static func axRectCenterToQuartz(_ rect: RectD) -> PointD {
+        PointD(x: rect.midX, y: rect.midY)
+    }
+
     static func clamp(_ point: PointD, screens: [ScreenGeometry]) -> PointD {
         guard !screens.isEmpty else { return point }
         if screens.contains(where: { contains($0.frame, point) }) { return point }

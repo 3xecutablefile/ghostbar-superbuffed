@@ -230,7 +230,7 @@ final class DesktopVoice {
             notch.update(.done, answer: "Opened the notch task list.")
             hideSoon(token)
         case .hands:
-            runHands(spoken, token: token)
+            await runHands(spoken, token: token)
         case .rewrite, .draftReply, .answer:
             await runModelAction(plan, spoken: spoken, context: context, token: token)
         }
@@ -307,23 +307,16 @@ final class DesktopVoice {
         hideSoon(token)
     }
 
-    private func runHands(_ spoken: String, token: UUID) {
+    private func runHands(_ spoken: String, token: UUID) async {
         guard settings.handsModeEnabled else {
-            showError("Hands mode is off. Enable it in Settings to open TextEdit or Notes and type a draft.")
+            showError("Hands mode is off. Enable it in Settings to control apps on this Mac.")
             return
         }
-        guard let plan = HandsAllowlist.plan(utterance: spoken) else {
-            showError("Hands mode only opens TextEdit or Notes and types a drafted checklist.")
-            return
-        }
-        notch.update(.acting, answer: "Confirm opening \(plan.appName)…")
-        guard HandsModeRunner.confirm(plan) else {
-            notch.update(.done, answer: "Cancelled.")
-            hideSoon(token)
-            return
-        }
-        let result = HandsModeRunner.run(plan)
+        notch.update(.acting, answer: "Hands is controlling the Mac…")
+        let result = await HandsModeRunner.shared.run(goal: spoken)
+        guard generation == token, !Task.isCancelled else { return }
         notch.update(.done, answer: result)
+        hideSoon(token)
     }
 
     private func runModelAction(_ plan: VoiceActionPlan, spoken: String, context: FocusContext, token: UUID) async {
@@ -390,6 +383,7 @@ final class DesktopVoice {
         }
         fnHoldSession = false
         fnKeyHeld = false
+        HandsModeRunner.shared.cancel()
         notch.hide()
         notchUX?.dismissPointer()
     }

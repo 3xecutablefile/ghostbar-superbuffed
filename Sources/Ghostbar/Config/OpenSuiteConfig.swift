@@ -15,7 +15,9 @@ struct GhostbarVoiceSettings: Equatable {
     var notchHoverLineEnabled = true
     var taskListEnabled = true
     var handsModeEnabled = HandsAllowlist.defaultsEnabled
+    var handsConfirmRisky = true
     var fnHoldMode = FnHoldMode.action
+    var fnHoldTrigger = FnHoldTrigger.fnControl
 
     static let defaults = GhostbarVoiceSettings()
 }
@@ -82,10 +84,21 @@ enum OpenSuiteConfig {
         if let value = defaults["handsModeEnabled"] as? Bool { settings.handsModeEnabled = value }
         else if let value = bool(ghostbar?["handsModeEnabled"]) { settings.handsModeEnabled = value }
 
+        if let value = defaults["handsConfirmRisky"] as? Bool { settings.handsConfirmRisky = value }
+        else if let value = bool(ghostbar?["handsConfirmRisky"]) { settings.handsConfirmRisky = value }
+
         if let raw = defaults["fnHoldMode"] as? String, let mode = FnHoldMode(rawValue: raw) {
             settings.fnHoldMode = mode
         } else if let raw = string(ghostbar?["fnHoldMode"]), let mode = FnHoldMode(rawValue: raw) {
             settings.fnHoldMode = mode
+        }
+
+        if let raw = defaults["fnHoldTrigger"] as? String, let trigger = FnHoldTrigger(rawValue: raw) {
+            settings.fnHoldTrigger = trigger
+        } else if let raw = string(ghostbar?["fnHoldTrigger"]), let trigger = FnHoldTrigger(rawValue: raw) {
+            settings.fnHoldTrigger = trigger
+        } else if settings.fnHoldMode == .off {
+            settings.fnHoldTrigger = .off
         }
 
         return settings
@@ -94,11 +107,13 @@ enum OpenSuiteConfig {
     static func snapshot(from defaults: UserDefaults, suiteURL: URL = defaultURL) -> GhostbarVoiceSettings {
         var stored: [String: Any] = [:]
         for key in ["dictationEnabled", "voiceAICleanup", "voiceActionEnabled", "voiceScreenContext",
-                    "opensuiteStealthMode", "notchHoverLineEnabled", "taskListEnabled", "handsModeEnabled"] {
+                    "opensuiteStealthMode", "notchHoverLineEnabled", "taskListEnabled", "handsModeEnabled",
+                    "handsConfirmRisky"] {
             if defaults.object(forKey: key) != nil { stored[key] = defaults.bool(forKey: key) }
         }
         if let mode = defaults.string(forKey: "dictationMode") { stored["dictationMode"] = mode }
         if let mode = defaults.string(forKey: "fnHoldMode") { stored["fnHoldMode"] = mode }
+        if let trigger = defaults.string(forKey: "fnHoldTrigger") { stored["fnHoldTrigger"] = trigger }
         return resolve(defaults: stored, suite: load(from: suiteURL))
     }
 
@@ -123,7 +138,9 @@ enum OpenSuiteConfig {
         ghostbar["notchHoverLineEnabled"] = settings.notchHoverLineEnabled
         ghostbar["taskListEnabled"] = settings.taskListEnabled
         ghostbar["handsModeEnabled"] = settings.handsModeEnabled
+        ghostbar["handsConfirmRisky"] = settings.handsConfirmRisky
         ghostbar["fnHoldMode"] = settings.fnHoldMode.rawValue
+        ghostbar["fnHoldTrigger"] = settings.fnHoldTrigger.rawValue
         root["ghostbar"] = ghostbar
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])

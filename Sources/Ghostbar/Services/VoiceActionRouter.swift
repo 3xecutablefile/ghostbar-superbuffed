@@ -43,9 +43,6 @@ enum VoiceActionRouter {
             case .show: return VoiceActionPlan(kind: .taskShow, instruction: instruction)
             }
         }
-        if HandsAllowlist.isHandsUtterance(instruction) {
-            return VoiceActionPlan(kind: .hands, instruction: instruction)
-        }
         if matches(lowered, ["copy that", "copy this", "copy the selection", "copy selected"]) {
             return VoiceActionPlan(kind: .copy, instruction: instruction)
         }
@@ -61,6 +58,9 @@ enum VoiceActionRouter {
         }
         if isQuestion(lowered) {
             return VoiceActionPlan(kind: .answer, instruction: instruction)
+        }
+        if HandsIntent.isHandsUtterance(instruction) {
+            return VoiceActionPlan(kind: .hands, instruction: instruction)
         }
         if !selectedText.isEmpty {
             return VoiceActionPlan(kind: .rewrite, instruction: instruction)
