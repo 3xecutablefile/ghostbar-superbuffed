@@ -15,6 +15,7 @@ struct GhostbarVoiceSettings: Equatable {
     var notchHoverLineEnabled = true
     var taskListEnabled = true
     var handsModeEnabled = HandsAllowlist.defaultsEnabled
+    var fnHoldMode = FnHoldMode.action
 
     static let defaults = GhostbarVoiceSettings()
 }
@@ -81,6 +82,12 @@ enum OpenSuiteConfig {
         if let value = defaults["handsModeEnabled"] as? Bool { settings.handsModeEnabled = value }
         else if let value = bool(ghostbar?["handsModeEnabled"]) { settings.handsModeEnabled = value }
 
+        if let raw = defaults["fnHoldMode"] as? String, let mode = FnHoldMode(rawValue: raw) {
+            settings.fnHoldMode = mode
+        } else if let raw = string(ghostbar?["fnHoldMode"]), let mode = FnHoldMode(rawValue: raw) {
+            settings.fnHoldMode = mode
+        }
+
         return settings
     }
 
@@ -91,6 +98,7 @@ enum OpenSuiteConfig {
             if defaults.object(forKey: key) != nil { stored[key] = defaults.bool(forKey: key) }
         }
         if let mode = defaults.string(forKey: "dictationMode") { stored["dictationMode"] = mode }
+        if let mode = defaults.string(forKey: "fnHoldMode") { stored["fnHoldMode"] = mode }
         return resolve(defaults: stored, suite: load(from: suiteURL))
     }
 
@@ -115,6 +123,7 @@ enum OpenSuiteConfig {
         ghostbar["notchHoverLineEnabled"] = settings.notchHoverLineEnabled
         ghostbar["taskListEnabled"] = settings.taskListEnabled
         ghostbar["handsModeEnabled"] = settings.handsModeEnabled
+        ghostbar["fnHoldMode"] = settings.fnHoldMode.rawValue
         root["ghostbar"] = ghostbar
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])

@@ -762,7 +762,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let dictationShortcutRow = formRow("Dictate", controls: [dictationRecorder.field])
         let actionRecorder = ShortcutRecorder(storagePrefix: "voiceActionShortcut", defaultShortcut: .defaultVoiceAction, requiresKey: true)
         let actionShortcutRow = formRow("Act", controls: [actionRecorder.field])
-        let voiceHint = helpText("Dictation inserts cleaned speech into the focused field. Voice-to-action reads the selection and optional screen, then rewrites, drafts, points at UI, updates the task list, or answers in the overlay. Both stay off until enabled. Optional OpenSuite settings live in ~/.config/opensuite/config.json.")
+        let fnHoldToggle = NSButton(checkboxWithTitle: "Hold Fn (Globe) for Voice", target: nil, action: nil)
+        fnHoldToggle.state = voiceSettings.fnHoldMode == .off ? .off : .on
+        let fnHoldModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        fnHoldModePopup.addItems(withTitles: ["Voice-to-Action", "Dictation"])
+        fnHoldModePopup.selectItem(at: voiceSettings.fnHoldMode == .dictation ? 1 : 0)
+        fnHoldModePopup.isEnabled = fnHoldToggle.state == .on
+        let fnHoldModeRow = formRow("Hold Fn", controls: [fnHoldModePopup])
+        let fnHoldHint = helpText("If macOS opens the Emoji or Input Source picker when you press Fn, set System Settings → Keyboard → Press 🌐 key to → Do Nothing.")
+        class FnHoldToggleHandler: NSObject {
+            weak var popup: NSPopUpButton?
+            @objc func changed(_ sender: NSButton) { popup?.isEnabled = sender.state == .on }
+        }
+        let fnHoldToggleHandler = FnHoldToggleHandler()
+        fnHoldToggleHandler.popup = fnHoldModePopup
+        fnHoldToggle.target = fnHoldToggleHandler
+        fnHoldToggle.action = #selector(FnHoldToggleHandler.changed(_:))
+        objc_setAssociatedObject(stack, "fnHoldToggleHandler", fnHoldToggleHandler, .OBJC_ASSOCIATION_RETAIN)
+        let voiceHint = helpText("Dictation inserts cleaned speech into the focused field. Voice-to-action reads the selection and optional screen, then rewrites, drafts, points at UI, updates the task list, or answers in the overlay. Hold Fn after a short press to talk, then release to run the selected action. Control+Option+Command+D and Control+Option+Command+V stay available. Both stay off until enabled. Optional OpenSuite settings live in ~/.config/opensuite/config.json.")
         objc_setAssociatedObject(stack, "dictationRecorder", dictationRecorder, .OBJC_ASSOCIATION_RETAIN)
         objc_setAssociatedObject(stack, "actionRecorder", actionRecorder, .OBJC_ASSOCIATION_RETAIN)
 
@@ -869,7 +886,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for view in [shortcutRow, shortcutHint, captureRow, captureHint, toggleRow, toggleHint] { addFormView(view) }
         for row in [shortcutRow, captureRow, toggleRow] { stack.setCustomSpacing(4, after: row) }
         addSection("Voice")
-        for view in [dictationToggle, dictationModeRow, dictationShortcutRow, aiCleanupToggle, actionToggle, screenToggle, actionShortcutRow, voiceHint] {
+        for view in [dictationToggle, dictationModeRow, dictationShortcutRow, aiCleanupToggle, actionToggle, screenToggle, actionShortcutRow, fnHoldToggle, fnHoldModeRow, fnHoldHint, voiceHint] {
             addFormView(view)
         }
         addSection("Notch")
@@ -934,6 +951,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 voice.notchHoverLineEnabled = hoverToggle.state == .on
                 voice.taskListEnabled = taskToggle.state == .on
                 voice.handsModeEnabled = handsToggle.state == .on
+                voice.fnHoldMode = fnHoldToggle.state == .on
+                    ? (fnHoldModePopup.indexOfSelectedItem == 1 ? .dictation : .action)
+                    : .off
                 UserDefaults.standard.set(voice.dictationEnabled, forKey: "dictationEnabled")
                 UserDefaults.standard.set(voice.dictationMode.rawValue, forKey: "dictationMode")
                 UserDefaults.standard.set(voice.voiceAICleanup, forKey: "voiceAICleanup")
@@ -942,8 +962,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 UserDefaults.standard.set(voice.notchHoverLineEnabled, forKey: "notchHoverLineEnabled")
                 UserDefaults.standard.set(voice.taskListEnabled, forKey: "taskListEnabled")
                 UserDefaults.standard.set(voice.handsModeEnabled, forKey: "handsModeEnabled")
+                UserDefaults.standard.set(voice.fnHoldMode.rawValue, forKey: "fnHoldMode")
                 try? OpenSuiteConfig.writeGhostbar(voice)
-                if voice.dictationEnabled || voice.voiceActionEnabled || voice.handsModeEnabled, !AccessibilityBridge.isTrusted {
+                if voice.dictationEnabled || voice.voiceActionEnabled || voice.handsModeEnabled || voice.fnHoldMode != .off, !AccessibilityBridge.isTrusted {
                     AccessibilityBridge.requestTrust()
                 }
                 saved = true

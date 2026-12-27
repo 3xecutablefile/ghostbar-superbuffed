@@ -14,6 +14,7 @@ struct VoiceDictationCheck {
         checkRouter()
         checkInjection()
         checkShortcuts()
+        checkFnHoldMachine()
         print("Voice dictation checks passed")
     }
 
@@ -36,6 +37,13 @@ struct VoiceDictationCheck {
         let fromSuite = OpenSuiteConfig.resolve(defaults: [:], suite: suite)
         require(fromSuite.dictationEnabled && fromSuite.dictationMode == .pushToTalk, "OpenSuite fills unset Ghostbar keys")
         require(fromSuite.voiceAICleanup, "Shared voiceCleanup applies when Ghostbar has no local value")
+        require(fromSuite.fnHoldMode == .action, "Hold Fn defaults to Voice-to-Action")
+
+        let suiteFn: [String: Any] = ["ghostbar": ["fnHoldMode": "dictation"]]
+        require(OpenSuiteConfig.resolve(defaults: [:], suite: suiteFn).fnHoldMode == .dictation,
+                "OpenSuite can select Hold-Fn dictation")
+        require(OpenSuiteConfig.resolve(defaults: ["fnHoldMode": "off"], suite: suiteFn).fnHoldMode == .off,
+                "Saved Ghostbar fnHoldMode wins over OpenSuite")
 
         let localWins = OpenSuiteConfig.resolve(defaults: ["dictationEnabled": false, "voiceAICleanup": false], suite: suite)
         require(!localWins.dictationEnabled && !localWins.voiceAICleanup, "Saved Ghostbar settings win over OpenSuite")
@@ -63,6 +71,7 @@ struct VoiceDictationCheck {
         require((written["shared"] as? [String: Any])?["theme"] as? String == "system", "Unrelated shared keys survive")
         require((written["apps"] as? [String])?.contains("ghostbar") == true, "Ghostbar is listed in the ecosystem")
         require(OpenSuiteConfig.bool((written["ghostbar"] as? [String: Any])?["dictationEnabled"]) == true, "Ghostbar voice settings are written")
+        require((written["ghostbar"] as? [String: Any])?["fnHoldMode"] as? String == "action", "Hold-Fn mode is written to OpenSuite")
         try? FileManager.default.removeItem(at: dir)
     }
 
@@ -121,5 +130,44 @@ struct VoiceDictationCheck {
         require(RecordingShortcut.defaultDictation.key == "d", "Dictation uses a key so it does not steal modifier holds")
         require(RecordingShortcut.toggle.displayString == "⌃⌥⌘G", "Existing show/hide shortcut is unchanged")
         require(RecordingShortcut.default.modifiers == [.command, .option], "Existing chat microphone chord is unchanged")
+    }
+
+    static func checkFnHoldMachine() {
+        require(GhostbarVoiceSettings.defaults.fnHoldMode == .action, "Hold Fn is enabled by default")
+        require(FnHoldMachine.defaultDebounce >= 0.18 && FnHoldMachine.defaultDebounce <= 0.22,
+                "Hold-Fn debounce stays in the 180–220ms window")
+
+        var tap = FnHoldMachine()
+        require(tap.handleFnDown(at: 1.00) == nil, "Fn down starts the hold timer")
+        require(tap.pending && !tap.recording, "A quick Fn tap stays pending")
+        require(tap.handleFnUp(at: 1.05) == nil, "Release before debounce does not start recording")
+        require(!tap.recording && !tap.fnDown, "Early release returns to idle")
+
+        var hold = FnHoldMachine()
+        require(hold.handleFnDown(at: 2.00) == nil, "Fn down arms debounce")
+        require(hold.handleDebounceElapsed(at: 2.10) == nil, "Debounce does not fire early")
+        require(hold.handleDebounceElapsed(at: 2.20) == .start, "Holding past debounce starts recording")
+        require(hold.recording, "Recording stays active while Fn is held")
+        require(hold.handleFnUp(at: 2.80) == .stop, "Release after debounce stops recording")
+        require(!hold.recording && !hold.fnDown, "Stop returns to idle")
+
+        var combo = FnHoldMachine()
+        require(combo.handleFnDown(at: 3.00) == nil, "Fn down arms a combo-cancellable hold")
+        require(combo.handleOtherKey() == nil, "Another key cancels the pending hold")
+        require(combo.cancelled && !combo.pending, "Fn+key leaves the hold cancelled")
+        require(combo.handleDebounceElapsed(at: 3.30) == nil, "Cancelled holds never start recording")
+        require(combo.handleFnUp(at: 3.40) == nil, "Release after Fn+key does not stop a recording that never started")
+
+        var lateCombo = FnHoldMachine()
+        _ = lateCombo.handleFnDown(at: 4.00)
+        require(lateCombo.handleDebounceElapsed(at: 4.20) == .start, "A clean hold still starts")
+        require(lateCombo.handleOtherKey() == nil, "Keys pressed after recording starts do not emit stop")
+        require(lateCombo.recording, "Recording continues until Fn is released")
+        require(lateCombo.handleFnUp(at: 4.50) == .stop, "Fn release still stops after a later key")
+
+        var timer = FnHoldMachine()
+        _ = timer.handleFnDown(at: 5.00)
+        require(timer.handleDebounceTimer() == .start, "The hold timer starts recording when Fn is still down")
+        require(timer.handleFnUp(at: 5.40) == .stop, "Timer-started recording stops on Fn release")
     }
 }
