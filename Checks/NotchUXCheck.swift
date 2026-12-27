@@ -130,21 +130,22 @@ struct NotchUXCheck {
     }
 
     static func checkHandsAllowlist() {
-        require(!HandsAllowlist.defaultsEnabled, "Hands mode stays off by default")
-        require(HandsAllowlist.allowedApp(named: "TextEdit")?.bundleID == "com.apple.TextEdit", "TextEdit is allowlisted")
-        require(HandsAllowlist.allowedApp(named: "Notes")?.bundleID == "com.apple.Notes", "Notes is allowlisted")
-        require(HandsAllowlist.allowedApp(named: "Terminal") == nil, "Terminal is not allowlisted")
-        require(HandsAllowlist.allowedApp(named: "Mail") == nil, "Mail is not allowlisted")
+        require(HandsAllowlist.defaultsEnabled, "Hands mode is on by default")
+        require(HandsAllowlist.allowedApp(named: "TextEdit")?.bundleID == "com.apple.TextEdit", "TextEdit remains a known app")
+        require(HandsAllowlist.allowedApp(named: "Notes")?.bundleID == "com.apple.Notes", "Notes remains a known app")
+        require(HandsAllowlist.allowedApp(named: "Safari")?.name == "Safari", "Hands can name any installed app")
+        require(HandsAllowlist.allowedApp(named: "Mail")?.name == "Mail", "Mail is no longer blocked by an allowlist")
 
         let plan = HandsAllowlist.plan(utterance: "open TextEdit and type a checklist: buy milk, call Sam")
-        require(plan?.appName == "TextEdit", "Hands commands name an allowlisted app")
+        require(plan?.appName == "TextEdit", "Hands commands still parse an open-and-type draft")
         require(plan?.typedText.contains("buy milk") == true, "Hands commands keep the drafted checklist")
 
         require(HandsAllowlist.plan(utterance: "open Terminal and type rm -rf /") == nil,
-                "Disallowed apps never produce a hands plan")
+                "Destructive shell wording never produces a typed hands plan")
         require(HandsAllowlist.plan(utterance: "open TextEdit and send this email") == nil,
-                "Outbound send wording is refused even for allowlisted apps")
+                "Outbound send wording is refused even for known apps")
         require(HandsAllowlist.isHandsUtterance("open Notes and write hello"), "Hands utterances are detected")
+        require(HandsAllowlist.isHandsUtterance("open Safari and click Search"), "Hands utterances cover other apps")
         require(!HandsAllowlist.isHandsUtterance("rewrite this paragraph"), "Ordinary rewrite commands are not hands actions")
     }
 
@@ -165,7 +166,9 @@ struct NotchUXCheck {
         let defaults = GhostbarVoiceSettings.defaults
         require(defaults.notchHoverLineEnabled, "Hover line is available by default")
         require(defaults.taskListEnabled, "Notch task list is available by default")
-        require(!defaults.handsModeEnabled, "Hands mode is gated off by default")
+        require(defaults.handsModeEnabled, "Hands mode is on by default")
+        require(defaults.fnHoldTrigger == .fnControl, "Push-to-talk defaults to Hold Fn + Control")
+        require(defaults.handsConfirmRisky, "Risky Hands actions ask for confirmation by default")
         require(defaults.stealthMode, "Stealth screen-share hiding stays on")
 
         let suite: [String: Any] = [

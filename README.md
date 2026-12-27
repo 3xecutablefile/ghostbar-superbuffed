@@ -55,9 +55,9 @@ local configuration.
 - **Notch hover line**, **Where's X? pointer**, and a **notch task list**. A thin
   white line hugs the MacBook notch, retracts when idle, and expands as the mouse
   approaches. Spatial questions draw a stealth pointer at the matching control.
-  Tasks persist in `~/.config/opensuite/` and Application Support. Optional
-  **Hands mode** stays off until you enable it. Details are in
-  [docs/NotchUX.md](docs/NotchUX.md).
+  Tasks persist in `~/.config/opensuite/` and Application Support.
+  **Hands mode** can control installed Mac apps through a multi-step screen loop.
+  Details are in [docs/NotchUX.md](docs/NotchUX.md).
 - **Capture** in the composer takes a screenshot and attaches it for review.
   **Quickcapture** captures and immediately sends the new screenshot with your
   configured screenshot prompt (or a general screenshot-reading prompt). It uses
@@ -306,11 +306,11 @@ text into the focused field of any app. Voice-to-action reads the current
 selection and optional screen context, then rewrites, drafts, points at a
 control, updates the notch task list, or answers in the overlay. Both modes need
 Microphone access; inserting or reading another app's text needs Accessibility.
-They stay off until you enable them. **Hold Fn (Globe) for Voice** is on by
-default as Voice-to-Action: hold Fn for about 200 ms to talk, then release.
-Fn chords such as Fn+F1 still cancel the hold and keep their normal macOS
-behavior. If Fn opens the Emoji picker, set **System Settings → Keyboard →
-Press 🌐 key to → Do Nothing**. Notch hover, the task list, and gated Hands
+They stay off until you enable them. **Hold Fn + Control** is the default
+push-to-talk trigger for Voice-to-Action: hold both keys for about 150 ms to
+talk, then release. A single Fn press stays with macOS, so it does not fight
+the input-source or emoji picker. Settings can still choose single Fn,
+Control+Option+Command+V / D, or Off. Notch hover, the task list, and Hands
 mode are described in [docs/NotchUX.md](docs/NotchUX.md).
 
 | Action | Default Shortcut |
@@ -320,7 +320,7 @@ mode are described in [docs/NotchUX.md](docs/NotchUX.md).
 | Capture screenshot, with chat focused | Press and release Command+Shift |
 | System-wide dictation, when enabled | Control+Option+Command+D |
 | Voice-to-action, when enabled | Control+Option+Command+V |
-| Hold Fn (Globe) push-to-talk, when enabled | Hold Fn, then release |
+| Hold Fn + Control push-to-talk, when enabled | Hold Fn + Control, then release |
 | Send / new line | Enter / Shift+Enter |
 | New chat / find in chat | Command+N / Command+F |
 | Attach files / stop response | Command+O / Command+. |
@@ -469,7 +469,9 @@ They also cover elevated Pin state/restoration, real native hotkey registration
 and conflicts, native/tap routing, repeat suppression, rebinding, suspension, and
 cleanup without requesting permissions. Voice dictation checks cover OpenSuite
 fallback/merge, local transcript cleanup, safe action routing, paste fallback,
-the default shortcuts, and the Hold-Fn debounce/cancel/release state machine.
+the default shortcuts, the Hold-Fn debounce/cancel/release state machine,
+Hands action parsing and coordinate mapping, Hands loop abort/step-cap safety,
+Fn+Control push-to-talk, and Reset Settings preserving provider credentials.
 Checks use fixture files and captured requests, with no provider calls. Physical
 keyboard/Finder gestures and live provider acceptance are separate integration checks.
 Search fixtures cover URL/query decoding, page extraction, result deduplication,

@@ -23,7 +23,16 @@ Open **Task List** from the menu-bar hexagon, the hover-line chevron, or by sayi
 
 ## Hands mode
 
-**Hands mode** is off by default. When you enable it in Settings, voice-to-action may open **TextEdit** or **Notes** and type a drafted checklist after a confirmation sheet. Other apps, outbound send commands, and shell commands remain blocked. Accessibility permission is required to type into the opened app.
+**Hands mode** is on by default. When voice-to-action is enabled, spoken GUI commands start a multi-step Mac control loop:
+
+1. Capture a ScreenCaptureKit screenshot and a compact Accessibility tree of the frontmost app.
+2. Send the goal, step history, tree, and screenshot to the selected model.
+3. Parse one JSON action: `open_app`, `open_url`, `click`, `double_click`, `right_click`, `type_text`, `hotkey` / `press_key`, `scroll`, `wait`, or `done`.
+4. Execute the action, then observe again, up to 15 steps.
+
+Normalized click coordinates use a top-left origin and are mapped onto Quartz / CGEvent points, including Retina scale and secondary displays. Accessibility element rects can be used instead of normalized points.
+
+A stealth status pill near the notch shows the current step, for example `Clicking Search… (step 2/15)`, with a **Stop** button. Escape or a manual mouse move aborts immediately. **Settings → Notch → Confirm before risky actions** asks before deletes, sends, and submits. Ordinary clicks, app launches, navigation, and typing run without a prompt on every step. Shell commands stay blocked. Accessibility and Screen Recording permissions are required.
 
 ## Settings and OpenSuite
 
@@ -31,4 +40,7 @@ Notch toggles live in **Settings → Notch** and in the `ghostbar` section of `~
 
 - `notchHoverLineEnabled` (default true)
 - `taskListEnabled` (default true)
-- `handsModeEnabled` (default false)
+- `handsModeEnabled` (default true)
+- `handsConfirmRisky` (default true)
+
+**Reset Settings to Defaults** restores these values, Hold Fn + Control push-to-talk, and view defaults without wiping Keychain API keys or OpenCode provider selections.

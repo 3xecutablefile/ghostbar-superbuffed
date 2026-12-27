@@ -762,24 +762,40 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let dictationShortcutRow = formRow("Dictate", controls: [dictationRecorder.field])
         let actionRecorder = ShortcutRecorder(storagePrefix: "voiceActionShortcut", defaultShortcut: .defaultVoiceAction, requiresKey: true)
         let actionShortcutRow = formRow("Act", controls: [actionRecorder.field])
-        let fnHoldToggle = NSButton(checkboxWithTitle: "Hold Fn (Globe) for Voice", target: nil, action: nil)
-        fnHoldToggle.state = voiceSettings.fnHoldMode == .off ? .off : .on
+        let fnHoldTriggerPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        fnHoldTriggerPopup.addItems(withTitles: [
+            FnHoldTrigger.fnControl.settingsTitle,
+            FnHoldTrigger.fn.settingsTitle,
+            FnHoldTrigger.shortcuts.settingsTitle,
+            FnHoldTrigger.off.settingsTitle
+        ])
+        let triggerIndex: Int
+        switch voiceSettings.fnHoldTrigger {
+        case .fnControl: triggerIndex = 0
+        case .fn: triggerIndex = 1
+        case .shortcuts: triggerIndex = 2
+        case .off: triggerIndex = 3
+        }
+        fnHoldTriggerPopup.selectItem(at: triggerIndex)
+        let fnHoldTriggerRow = formRow("Push to talk", controls: [fnHoldTriggerPopup])
         let fnHoldModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
         fnHoldModePopup.addItems(withTitles: ["Voice-to-Action", "Dictation"])
         fnHoldModePopup.selectItem(at: voiceSettings.fnHoldMode == .dictation ? 1 : 0)
-        fnHoldModePopup.isEnabled = fnHoldToggle.state == .on
-        let fnHoldModeRow = formRow("Hold Fn", controls: [fnHoldModePopup])
-        let fnHoldHint = helpText("If macOS opens the Emoji or Input Source picker when you press Fn, set System Settings → Keyboard → Press 🌐 key to → Do Nothing.")
-        class FnHoldToggleHandler: NSObject {
+        fnHoldModePopup.isEnabled = voiceSettings.fnHoldTrigger.usesHoldMonitor
+        let fnHoldModeRow = formRow("Hold action", controls: [fnHoldModePopup])
+        let fnHoldHint = helpText("Default is Hold Fn + Control so a single Fn press still opens the macOS input-source or emoji picker. Hold for about 150 ms to talk, then release. Another non-modifier key during the hold cancels it. Single Fn, Control+Option+Command+V, Control+Option+Command+D, or Off remain available.")
+        class FnHoldTriggerHandler: NSObject {
             weak var popup: NSPopUpButton?
-            @objc func changed(_ sender: NSButton) { popup?.isEnabled = sender.state == .on }
+            @objc func changed(_ sender: NSPopUpButton) {
+                popup?.isEnabled = sender.indexOfSelectedItem <= 1
+            }
         }
-        let fnHoldToggleHandler = FnHoldToggleHandler()
-        fnHoldToggleHandler.popup = fnHoldModePopup
-        fnHoldToggle.target = fnHoldToggleHandler
-        fnHoldToggle.action = #selector(FnHoldToggleHandler.changed(_:))
-        objc_setAssociatedObject(stack, "fnHoldToggleHandler", fnHoldToggleHandler, .OBJC_ASSOCIATION_RETAIN)
-        let voiceHint = helpText("Dictation inserts cleaned speech into the focused field. Voice-to-action reads the selection and optional screen, then rewrites, drafts, points at UI, updates the task list, or answers in the overlay. Hold Fn after a short press to talk, then release to run the selected action. Control+Option+Command+D and Control+Option+Command+V stay available. Both stay off until enabled. Optional OpenSuite settings live in ~/.config/opensuite/config.json.")
+        let fnHoldTriggerHandler = FnHoldTriggerHandler()
+        fnHoldTriggerHandler.popup = fnHoldModePopup
+        fnHoldTriggerPopup.target = fnHoldTriggerHandler
+        fnHoldTriggerPopup.action = #selector(FnHoldTriggerHandler.changed(_:))
+        objc_setAssociatedObject(stack, "fnHoldTriggerHandler", fnHoldTriggerHandler, .OBJC_ASSOCIATION_RETAIN)
+        let voiceHint = helpText("Dictation inserts cleaned speech into the focused field. Voice-to-action reads the selection and optional screen, then rewrites, drafts, points at UI, updates the task list, runs Hands, or answers in the overlay. Hold Fn + Control after a short press to talk, then release to run the selected action. Control+Option+Command+D and Control+Option+Command+V stay available. Both stay off until enabled. Optional OpenSuite settings live in ~/.config/opensuite/config.json.")
         objc_setAssociatedObject(stack, "dictationRecorder", dictationRecorder, .OBJC_ASSOCIATION_RETAIN)
         objc_setAssociatedObject(stack, "actionRecorder", actionRecorder, .OBJC_ASSOCIATION_RETAIN)
 
@@ -787,10 +803,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hoverToggle.state = voiceSettings.notchHoverLineEnabled ? .on : .off
         let taskToggle = NSButton(checkboxWithTitle: "Enable notch task list", target: nil, action: nil)
         taskToggle.state = voiceSettings.taskListEnabled ? .on : .off
-        let handsToggle = NSButton(checkboxWithTitle: "Enable Hands mode (off by default)", target: nil, action: nil)
+        let handsToggle = NSButton(checkboxWithTitle: "Enable Hands mode", target: nil, action: nil)
         handsToggle.state = voiceSettings.handsModeEnabled ? .on : .off
+        let confirmRiskyToggle = NSButton(checkboxWithTitle: "Confirm before risky actions", target: nil, action: nil)
+        confirmRiskyToggle.state = voiceSettings.handsConfirmRisky ? .on : .off
         let notchHint = helpText("The hover line hugs the MacBook notch, retracts when idle, and expands when the mouse approaches. Click the line to open chat; click the chevron for tasks. Overlays stay hidden from screen sharing while stealth mode is on.")
-        let handsHint = helpText("Hands mode is gated. When enabled, voice-to-action may open TextEdit or Notes and type a drafted checklist after you confirm. Other apps, sending mail, and shell commands stay blocked.")
+        let handsHint = helpText("When Hands mode is on, voice-to-action can open apps, click, type, and scroll through a multi-step screen loop. Escape, Stop, or moving the mouse aborts. Risky deletes, sends, and submits ask first when confirmation is on. Shell commands stay blocked.")
+        let resetBtn = NSButton(title: "Reset Settings to Defaults", target: nil, action: nil)
+        resetBtn.bezelStyle = .rounded
+        let resetHint = helpText("Restores hotkeys, notch, voice, view, and Hands defaults, including Hold Fn + Control and Hands mode on. Saved Keychain API keys and OpenCode provider discovery stay in place.")
 
         let sysLabel = NSTextField(labelWithString: "System prompt")
         sysLabel.font = .systemFont(ofSize: 13, weight: .medium)
@@ -886,11 +907,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for view in [shortcutRow, shortcutHint, captureRow, captureHint, toggleRow, toggleHint] { addFormView(view) }
         for row in [shortcutRow, captureRow, toggleRow] { stack.setCustomSpacing(4, after: row) }
         addSection("Voice")
-        for view in [dictationToggle, dictationModeRow, dictationShortcutRow, aiCleanupToggle, actionToggle, screenToggle, actionShortcutRow, fnHoldToggle, fnHoldModeRow, fnHoldHint, voiceHint] {
+        for view in [dictationToggle, dictationModeRow, dictationShortcutRow, aiCleanupToggle, actionToggle, screenToggle, actionShortcutRow, fnHoldTriggerRow, fnHoldModeRow, fnHoldHint, voiceHint] {
             addFormView(view)
         }
         addSection("Notch")
-        for view in [hoverToggle, taskToggle, notchHint, handsToggle, handsHint] {
+        for view in [hoverToggle, taskToggle, notchHint, handsToggle, confirmRiskyToggle, handsHint] {
+            addFormView(view)
+        }
+        addSection("Reset")
+        for view in [resetBtn, resetHint] {
             addFormView(view)
         }
         addSection("Prompts")
@@ -951,7 +976,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 voice.notchHoverLineEnabled = hoverToggle.state == .on
                 voice.taskListEnabled = taskToggle.state == .on
                 voice.handsModeEnabled = handsToggle.state == .on
-                voice.fnHoldMode = fnHoldToggle.state == .on
+                voice.handsConfirmRisky = confirmRiskyToggle.state == .on
+                switch fnHoldTriggerPopup.indexOfSelectedItem {
+                case 1: voice.fnHoldTrigger = .fn
+                case 2: voice.fnHoldTrigger = .shortcuts
+                case 3: voice.fnHoldTrigger = .off
+                default: voice.fnHoldTrigger = .fnControl
+                }
+                voice.fnHoldMode = voice.fnHoldTrigger.usesHoldMonitor
                     ? (fnHoldModePopup.indexOfSelectedItem == 1 ? .dictation : .action)
                     : .off
                 UserDefaults.standard.set(voice.dictationEnabled, forKey: "dictationEnabled")
@@ -962,9 +994,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 UserDefaults.standard.set(voice.notchHoverLineEnabled, forKey: "notchHoverLineEnabled")
                 UserDefaults.standard.set(voice.taskListEnabled, forKey: "taskListEnabled")
                 UserDefaults.standard.set(voice.handsModeEnabled, forKey: "handsModeEnabled")
+                UserDefaults.standard.set(voice.handsConfirmRisky, forKey: "handsConfirmRisky")
                 UserDefaults.standard.set(voice.fnHoldMode.rawValue, forKey: "fnHoldMode")
+                UserDefaults.standard.set(voice.fnHoldTrigger.rawValue, forKey: "fnHoldTrigger")
                 try? OpenSuiteConfig.writeGhostbar(voice)
-                if voice.dictationEnabled || voice.voiceActionEnabled || voice.handsModeEnabled || voice.fnHoldMode != .off, !AccessibilityBridge.isTrusted {
+                if voice.dictationEnabled || voice.voiceActionEnabled || voice.handsModeEnabled || voice.fnHoldTrigger.usesHoldMonitor, !AccessibilityBridge.isTrusted {
                     AccessibilityBridge.requestTrust()
                 }
                 saved = true
@@ -981,6 +1015,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         btnHandler.onCancel = { saved = false; NSApp.stopModal() }
         saveBtn.target   = btnHandler; saveBtn.action   = #selector(BtnHandler.save)
         cancelBtn.target = btnHandler; cancelBtn.action = #selector(BtnHandler.cancel)
+
+        class ResetHandler: NSObject {
+            var onReset: (() -> Void)?
+            @objc func reset() { onReset?() }
+        }
+        let resetHandler = ResetHandler()
+        resetHandler.onReset = {
+            let alert = NSAlert()
+            alert.messageText = "Reset Settings to Defaults?"
+            alert.informativeText = "Hotkeys, notch, voice, view, and Hands return to the current defaults. Saved Keychain API keys and OpenCode models stay in place."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Reset")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            SettingsReset.apply(to: UserDefaults.standard)
+            saved = true
+            NSApp.stopModal()
+        }
+        resetBtn.target = resetHandler
+        resetBtn.action = #selector(ResetHandler.reset)
+        objc_setAssociatedObject(panel, "resetHandler", resetHandler, .OBJC_ASSOCIATION_RETAIN)
 
         let btnRow = NSStackView()
         btnRow.orientation = .horizontal
@@ -1070,6 +1125,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             chatWindow?.webView.sendScreenshotPrompt()
             chatWindow?.webView.sendSavedModel()
             chatWindow?.webView.fetchModels()
+            chatWindow?.webView.sendShortcut()
+            globalHotKey?.register(.toggle)
             desktopVoice.reload()
             notchUX.reload()
         }
