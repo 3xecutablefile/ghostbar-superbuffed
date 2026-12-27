@@ -2,37 +2,51 @@ import Foundation
 
 enum SpatialQuery {
     static func isSpatial(_ utterance: String) -> Bool {
-        let lowered = utterance.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let lowered = normalizedUtterance(utterance)
         guard !lowered.isEmpty else { return false }
         if lowered.hasPrefix("point to ") || lowered.hasPrefix("point at ") { return true }
+        if lowered.hasPrefix("highlight ") || lowered.hasPrefix("highlight the ") { return true }
         if lowered.contains("on screen") && (lowered.hasPrefix("find ") || lowered.hasPrefix("locate ")
-            || lowered.hasPrefix("where")) { return true }
-        if lowered.hasPrefix("where's ") || lowered.hasPrefix("where is ") || lowered.hasPrefix("where are ") {
+            || lowered.hasPrefix("where") || lowered.hasPrefix("show ")) { return true }
+        if lowered.hasPrefix("show me ") {
+            if conversationalShowMe(lowered) { return false }
+            return target(from: utterance) != nil && (looksLikeUITarget(lowered) || shortTarget(utterance))
+        }
+        if lowered.hasPrefix("where's ") || lowered.hasPrefix("where is ") || lowered.hasPrefix("where are ")
+            || lowered.contains(" where is ") || lowered.contains(" where's ") {
             return target(from: utterance) != nil && looksLikeUITarget(lowered)
         }
-        if lowered.hasPrefix("locate ") || lowered.hasPrefix("find the ") { return looksLikeUITarget(lowered) }
+        if lowered.hasPrefix("locate ") || lowered.hasPrefix("find the ") || lowered.hasPrefix("find ") {
+            return looksLikeUITarget(lowered)
+        }
         return false
     }
 
     static func target(from utterance: String) -> String? {
-        var text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasSuffix("?") { text.removeLast() }
+        var text = stripTrailingPunctuation(utterance.trimmingCharacters(in: .whitespacesAndNewlines))
         let lowered = text.lowercased()
         let prefixes = [
+            "can you show me the ", "can you show me ", "please show me the ", "please show me ",
+            "show me the ", "show me ",
+            "highlight the ", "highlight ",
             "point to the ", "point to ", "point at the ", "point at ",
             "where's the ", "where's ", "where is the ", "where is ", "where are the ", "where are ",
             "locate the ", "locate ", "find the ", "find "
         ]
-        for prefix in prefixes where lowered.hasPrefix(prefix) {
-            text = String(text.dropFirst(prefix.count))
-            break
+        if let range = firstPrefixRange(in: lowered, prefixes: prefixes) {
+            text = String(text[range.upperBound...])
+        } else {
+            for prefix in prefixes where lowered.hasPrefix(prefix) {
+                text = String(text.dropFirst(prefix.count))
+                break
+            }
         }
         for suffix in [" on screen", " on the screen", " on my screen"] {
             if text.lowercased().hasSuffix(suffix) {
                 text = String(text.dropLast(suffix.count))
             }
         }
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = stripTrailingPunctuation(text.trimmingCharacters(in: .whitespacesAndNewlines))
         return cleaned.isEmpty ? nil : cleaned
     }
 
@@ -53,11 +67,41 @@ enum SpatialQuery {
         let conversational = ["lunch", "dinner", "go for", "travel", "live", "from here", "should i"]
         if conversational.contains(where: { lowered.contains($0) }) { return false }
         let uiHints = ["button", "unmute", "mute", "export", "save", "menu", "icon", "tab",
-                       "checkbox", "toggle", "field", "search", "close", "share", "record"]
+                       "checkbox", "toggle", "field", "search", "close", "share", "record",
+                       "grok", "bot"]
         if uiHints.contains(where: { lowered.contains($0) }) { return true }
         // Short "where's X" questions about a named control.
         if let target = target(from: lowered), target.split(separator: " ").count <= 4 { return true }
         return false
+    }
+
+    private static func shortTarget(_ utterance: String) -> Bool {
+        guard let target = target(from: utterance) else { return false }
+        return target.split(separator: " ").count <= 6
+    }
+
+    private static func conversationalShowMe(_ lowered: String) -> Bool {
+        ["show me how", "show me why", "show me what", "show me an example"].contains { lowered.hasPrefix($0) }
+    }
+
+    private static func normalizedUtterance(_ utterance: String) -> String {
+        stripTrailingPunctuation(utterance.trimmingCharacters(in: .whitespacesAndNewlines)).lowercased()
+    }
+
+    private static func stripTrailingPunctuation(_ text: String) -> String {
+        var value = text
+        while let last = value.last, ".!?,".contains(last) {
+            value.removeLast()
+            value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return value
+    }
+
+    private static func firstPrefixRange(in lowered: String, prefixes: [String]) -> Range<String.Index>? {
+        for prefix in prefixes {
+            if let range = lowered.range(of: prefix) { return range }
+        }
+        return nil
     }
 
     private static func normalize(_ value: String) -> String {

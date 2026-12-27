@@ -18,7 +18,7 @@ Enable **cursor-context voice-to-action**. Hold or press **Control+Option+Comman
 - rewrites the selection in place
 - drafts a reply without sending it
 - answers in the stealth notch overlay
-- points at a named on-screen control ("Where's unmute?")
+- highlights a named on-screen control ("Where's unmute?", "Where is the button to open the Grok Bot?")
 - adds a spoken item to the notch task list
 - copies the selection or opens chat
 - refuses destructive or outbound send commands

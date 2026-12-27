@@ -13,9 +13,9 @@ Turn the line off in **Settings → Notch**. The overlay follows Reduce Motion.
 
 ## Where's X?
 
-With voice-to-action enabled, ask a spatial question such as **Where's unmute?** or **Point to the export button**. Ghostbar searches the Accessibility tree of the frontmost app, then falls back to a screenshot and the selected vision-capable model. It draws a white pointer on the desktop at the mapped coordinates.
+With voice-to-action enabled, ask a spatial question such as **Where's unmute?**, **Where is the button to open the Grok Bot?**, **Show me the export button**, or **Point to the export button**. The same questions typed in chat also take this path. Ghostbar captures the Accessibility tree with element frames and a screenshot, then asks the selected model for a structured `highlight` action. It prefers the exact Accessibility frame when the model returns an element index, and otherwise maps screen or screenshot coordinates onto AppKit points.
 
-The pointer dismisses on click, Escape, or after a few seconds. Mapping converts Accessibility top-left coordinates and normalized screenshot coordinates onto AppKit screen points, including secondary displays.
+Ghostbar draws a cyan highlight box around the control, a pulsing ring, and a labeled arrow. The overlay is click-through, dismisses on Escape, and fades out after about 7 seconds. Mapping converts Accessibility top-left coordinates and screenshot pixels onto AppKit screen points, including Retina and secondary displays.
 
 ## Notch task list
 
@@ -30,7 +30,7 @@ Open **Task List** from the menu-bar hexagon, the hover-line chevron, or by sayi
 3. Parse one JSON action: `open_app`, `open_url`, `click`, `double_click`, `right_click`, `type_text`, `hotkey` / `press_key`, `scroll`, `wait`, or `done`.
 4. Execute the action, then observe again, up to 15 steps.
 
-Normalized click coordinates use a top-left origin and are mapped onto Quartz / CGEvent points, including Retina scale and secondary displays. Accessibility element rects can be used instead of normalized points.
+Normalized click coordinates use a top-left origin and are mapped onto Quartz / CGEvent points, including Retina scale and secondary displays. Accessibility element rects can be used instead of normalized points. Each click also flashes a short click-through target ring at the mapped coordinates so the click location is visible.
 
 A stealth status pill near the notch shows the current step, for example `Clicking Search… (step 2/15)`, with a **Stop** button. Escape or a manual mouse move aborts immediately. **Settings → Notch → Confirm before risky actions** asks before deletes, sends, and submits. Ordinary clicks, app launches, navigation, and typing run without a prompt on every step. Shell commands stay blocked. Accessibility and Screen Recording permissions are required.
 

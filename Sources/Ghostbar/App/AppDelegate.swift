@@ -89,7 +89,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSLog("Ghostbar shortcut toggle visible=%@", String(chatWindow?.window.isVisible == true))
         }
         guard chatWindow?.window.attachedSheet == nil else { return }
-        if chatWindow == nil { chatWindow = ChatWindow() }
+        ensureChatWindow()
         chatWindow?.setStatusMenuTracking(statusMenuIsOpen)
         if chatWindow?.window.isVisible == true && chatWindow?.isHiding == false {
             chatWindow?.hideWithoutActivating()
@@ -197,9 +197,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func toggleChat() {
-        if chatWindow == nil { chatWindow = ChatWindow() }
+        ensureChatWindow()
         chatWindow?.setStatusMenuTracking(statusMenuIsOpen)
         chatWindow?.showWithoutActivating()
+    }
+
+    private func ensureChatWindow() {
+        if chatWindow == nil { chatWindow = ChatWindow() }
+        chatWindow?.webView.onSpatialQuery = { [weak self] query in
+            guard let self else { return "Ghostbar could not highlight that control." }
+            return await self.highlightFromChat(query)
+        }
+    }
+
+    @MainActor
+    private func highlightFromChat(_ query: String) async -> String {
+        await notchUX.highlight(query: query)
     }
 
     private func addUpdateMenuItems(to menu: NSMenu) {

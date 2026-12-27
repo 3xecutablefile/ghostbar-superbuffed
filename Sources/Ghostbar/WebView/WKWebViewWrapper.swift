@@ -115,6 +115,7 @@ final class AttachmentWebView: WKWebView {
 
 class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
     var onHideRequest: (() -> Void)?
+    var onSpatialQuery: ((String) async -> String)?
     let view: WKWebView
     let recorder = AudioRecorder()
     var isRecording = false
@@ -192,6 +193,10 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
                 messages[index]["attachments"] = [id]
             }
             let webSearch = body["webSearch"] as? Bool ?? false
+            if let query = Self.lastUserText(messages), SpatialQuery.isSpatial(query) {
+                streamSpatialHighlight(query)
+                return
+            }
             streamResponse(messages: messages, model: model, webSearch: webSearch)
         case "pickAttachments": pickAttachments()
         case "pasteAttachments": _ = pasteAttachments(.general)
@@ -689,6 +694,40 @@ class WKWebViewWrapper: NSObject, WKScriptMessageHandler {
             let models = cfg.source == .openCode ? OpenCodeConfiguration.includingSavedVariant(saved, in: names) : names
             self.availableModels = Set(models)
             self.view.evaluateJavaScript("receiveModels(\(jsonString(models)),\(jsonString([badge]))[0],\(jsonString([saved]))[0],\(jsonString([error]))[0])", completionHandler: nil)
+        }
+    }
+
+    private static func lastUserText(_ messages: [[String: Any]]) -> String? {
+        guard let last = messages.last, (last["role"] as? String) == "user" else { return nil }
+        if let text = last["content"] as? String { return text }
+        return nil
+    }
+
+    private func streamSpatialHighlight(_ query: String) {
+        cancelResponse()
+        let streamID = UUID()
+        currentStreamID = streamID
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let message: String
+            if let onSpatialQuery = self.onSpatialQuery {
+                message = await onSpatialQuery(query)
+            } else {
+                do {
+                    let hit = try await HighlightLocator.locate(query: query)
+                    ScreenHighlightOverlay.shared.highlight(
+                        appKitRect: hit.rect,
+                        label: hit.label,
+                        stealth: OpenSuiteConfig.snapshot(from: .standard).stealthMode
+                    )
+                    message = hit.message
+                } catch {
+                    message = error.localizedDescription
+                }
+            }
+            guard self.currentStreamID == streamID else { return }
+            self.view.evaluateJavaScript("appendToken(\(jsonString([message]))[0]);endStream(false)", completionHandler: nil)
+            self.currentStreamID = nil
         }
     }
 

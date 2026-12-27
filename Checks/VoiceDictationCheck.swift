@@ -115,6 +115,10 @@ struct VoiceDictationCheck {
         require(VoiceActionRouter.isQuestion("how should I reply to this?"), "Question detection")
         require(VoiceActionRouter.plan(utterance: "Where's unmute?", selectedText: "", appName: "zoom.us").kind == .point,
                 "Spatial UI questions draw a pointer")
+        require(VoiceActionRouter.plan(utterance: "where is the button to open the grok bot bot", selectedText: "", appName: "Finder").kind == .point,
+                "Where-is Grok Bot questions take the visual highlight path")
+        require(VoiceActionRouter.plan(utterance: "show me the Grok Bot button", selectedText: "", appName: "Finder").kind == .point,
+                "Show-me UI questions take the visual highlight path")
         require(VoiceActionRouter.plan(utterance: "Add 'finish the video' to my list", selectedText: "", appName: "Notes").kind == .taskAdd,
                 "Voice can add a notch task")
         require(VoiceActionRouter.plan(utterance: "open TextEdit and type a checklist: milk", selectedText: "", appName: "Finder").kind == .hands,

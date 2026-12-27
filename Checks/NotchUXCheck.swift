@@ -118,6 +118,10 @@ struct NotchUXCheck {
         require(SpatialQuery.isSpatial("where is the export button"), "Where is the X is a spatial query")
         require(SpatialQuery.isSpatial("Point to the export button"), "Point to X is a spatial query")
         require(SpatialQuery.isSpatial("find the save button on screen"), "Find X on screen is a spatial query")
+        require(SpatialQuery.isSpatial("where is the button to open the grok bot bot"),
+                "Where is the Grok Bot button is a spatial highlight query")
+        require(SpatialQuery.isSpatial("show me the export button"), "Show me the X is a spatial query")
+        require(SpatialQuery.isSpatial("highlight the Grok Bot button"), "Highlight requests are spatial")
         require(!SpatialQuery.isSpatial("where should I go for lunch?"), "Ordinary where questions stay conversational")
         require(!SpatialQuery.isSpatial("what does this error mean?"), "Non-spatial questions are ignored")
         require(SpatialQuery.target(from: "Where's unmute?") == "unmute", "Target extraction drops Where's")
