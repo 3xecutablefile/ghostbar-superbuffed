@@ -22,6 +22,10 @@ swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
   Sources/Ghostbar/Services/TaskListStore.swift Sources/Ghostbar/Services/SpatialQuery.swift \
   Sources/Ghostbar/Services/NotchHoverLayout.swift Checks/NotchUXCheck.swift -o .build/checks/notch-ux
 .build/checks/notch-ux
+swiftc -target "$target" Sources/Ghostbar/Config/RequiredPermissionsStatus.swift \
+  Sources/Ghostbar/Config/RecordingHUDMachine.swift Checks/PermissionsHUDCheck.swift \
+  -o .build/checks/permissions-hud
+.build/checks/permissions-hud
 swiftc -target "$target" Sources/Ghostbar/Services/DictationCleanup.swift \
   Sources/Ghostbar/Services/VoiceActionRouter.swift Sources/Ghostbar/Services/SpatialQuery.swift \
   Sources/Ghostbar/Services/TaskListStore.swift Sources/Ghostbar/Services/HandsAllowlist.swift \

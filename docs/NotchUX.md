@@ -34,7 +34,9 @@ Spoken Hands commands include ordinary GUI verbs such as play, move, drag, close
 
 Normalized click coordinates use a top-left origin and are mapped onto Quartz / CGEvent points, including Retina scale and secondary displays. Accessibility element rects can be used instead of normalized points. `drag` accepts `fromX`/`fromY`/`toX`/`toY`, and also `x`/`y` as the grab point. The cursor glides to each target, a click-through AI pointer tracks the motion, clicks flash a ripple, and drags draw a short trail. Each click also flashes a short click-through target ring at the mapped coordinates so the click location is visible.
 
-A stealth status pill near the notch shows the current step, for example `Clicking Search… (step 2/15)`, with a **Stop** button. Escape or a manual mouse move aborts immediately. **Settings → Notch → Confirm before risky actions** asks before deletes, sends, and submits. Ordinary clicks, app launches, navigation, and typing run without a prompt on every step. Shell commands stay blocked. Accessibility and Screen Recording permissions are required.
+A stealth status pill near the notch shows the current step, for example `Clicking Search… (step 2/15)`, with a **Stop** button. Escape or a manual mouse move aborts immediately. **Settings → Notch → Confirm before risky actions** asks before deletes, sends, and submits. Ordinary clicks, app launches, navigation, and typing run without a prompt on every step. Shell commands stay blocked. Accessibility, Microphone, and Screen & System Audio Recording permissions are required.
+
+Hold **Fn + Control** shows a click-through recording pill just below the notch: a pulsing red dot, **Listening…**, and waveform bars driven by live microphone level. Releasing the keys changes the pill to **Transcribing…**, then **Working…**, or the Hands step pill while Hands is running.
 
 ## Settings and OpenSuite
 

@@ -61,6 +61,9 @@ final class NotchUXController {
     }
 
     func highlight(query: String) async -> String {
+        guard PermissionsGate.shared.ensureReady() else {
+            return "Allow Accessibility, Microphone, and Screen Recording so Ghostbar can highlight on-screen controls."
+        }
         do {
             let hit = try await HighlightLocator.locate(query: query)
             highlight(rect: hit.rect, label: hit.label)

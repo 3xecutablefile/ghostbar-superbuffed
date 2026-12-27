@@ -39,6 +39,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSLog("Ghostbar shortcut startup native=%@ tap=%@", String(describing: globalHotKey?.nativeStatus), String(globalHotKey?.isActive == true))
         }
         if CommandLine.arguments.contains("--show-chat") { toggleChat() }
+        PermissionsGate.shared.onStatusChange = { [weak self] in self?.buildMenu() }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { PermissionsGate.shared.showIfNeededOnLaunch() }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -123,6 +127,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor @objc private func startDictation() { desktopVoice.beginDictation() }
     @MainActor @objc private func startVoiceAction() { desktopVoice.beginAction() }
     @MainActor @objc private func toggleTaskList() { notchUX.toggleTasks() }
+    @MainActor @objc private func setupRequiredPermissions() { PermissionsGate.shared.show() }
 
     func buildMenu() {
         guard !statusMenuIsOpen else { menuRebuildPending = true; return }
@@ -139,6 +144,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.target = self
         settingsItem.isEnabled = true
         menu.addItem(settingsItem)
+        let permissionsReady = MainActor.assumeIsolated { PermissionsGate.shared.snapshot().isReady }
+        if !permissionsReady {
+            let permissionsItem = NSMenuItem(title: "Setup Required Permissions…", action: #selector(setupRequiredPermissions), keyEquivalent: "")
+            permissionsItem.target = self
+            permissionsItem.isEnabled = true
+            permissionsItem.identifier = NSUserInterfaceItemIdentifier("setupRequiredPermissions")
+            menu.addItem(permissionsItem)
+        }
         let voiceItem = NSMenuItem(title: "Voice Assistant…", action: #selector(configureVoice), keyEquivalent: "")
         voiceItem.target = self
         voiceItem.isEnabled = true
@@ -183,6 +196,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         refreshUpdatePresentation()
+        refreshPermissionsMenuItem(in: menu)
         statusMenuIsOpen = true
         chatWindow?.setStatusMenuTracking(true)
     }
@@ -225,6 +239,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         automatic.identifier = NSUserInterfaceItemIdentifier("automaticUpdates")
         menu.addItem(automatic)
         refreshUpdateMenuItems(in: menu)
+    }
+
+    private func refreshPermissionsMenuItem(in menu: NSMenu) {
+        let ready = MainActor.assumeIsolated { PermissionsGate.shared.snapshot().isReady }
+        let itemID = NSUserInterfaceItemIdentifier("setupRequiredPermissions")
+        if let existing = menu.items.first(where: { $0.identifier == itemID }) {
+            if ready, let index = menu.items.firstIndex(of: existing) {
+                menu.removeItem(at: index)
+            }
+            return
+        }
+        guard !ready, let settingsIndex = menu.items.firstIndex(where: { $0.title == "Settings…" }) else { return }
+        let permissionsItem = NSMenuItem(title: "Setup Required Permissions…", action: #selector(setupRequiredPermissions), keyEquivalent: "")
+        permissionsItem.target = self
+        permissionsItem.isEnabled = true
+        permissionsItem.identifier = itemID
+        menu.insertItem(permissionsItem, at: settingsIndex + 1)
     }
 
     private func refreshUpdatePresentation() {
@@ -348,6 +379,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             notchUX.reload()
             globalHotKey?.isSuspended = false
             globalHotKey?.start()
+            buildMenu()
         }
         NSApp.activate(ignoringOtherApps: true) // Settings is an explicit editing action.
         let cfg: BackendConfig
@@ -976,7 +1008,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shotLabelRow.widthAnchor.constraint(equalTo: shotRow.widthAnchor).isActive = true
         shotScroll.widthAnchor.constraint(equalTo: shotRow.widthAnchor).isActive = true
 
-        addSection("Connection", separated: false)
+        let permissionsChecklist = PermissionsChecklistView(frame: .zero)
+        permissionsChecklist.onRequest = { permission in
+            RequiredPermissions.request(permission)
+        }
+        permissionsChecklist.startPolling()
+        addSection("Required Permissions", separated: false)
+        addFormView(permissionsChecklist)
+        addSection("Connection")
         for view in [sourceRow, sourceHint, backendRow, urlRow, hint, keyRow, manualModelRow, openCodeModelRow, testRow, modelsRow] { addFormView(view) }
         addSection("Shortcuts")
         for view in [shortcutRow, shortcutHint, captureRow, captureHint, toggleRow, toggleHint] { addFormView(view) }
@@ -1187,6 +1226,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.initialFirstResponder = urlField
 
         NSApp.runModal(for: panel)
+        permissionsChecklist.stopPolling()
         panel.orderOut(nil)
         modelPicker.close()
         testHandler.invalidateRequests()
