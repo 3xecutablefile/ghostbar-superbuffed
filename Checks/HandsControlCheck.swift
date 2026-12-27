@@ -24,6 +24,8 @@ struct HandsControlCheck {
         checkCoordinateMapping()
         checkLoopSafety()
         checkFnControlHold()
+        checkHandsRouting()
+        checkCursorInterpolation()
         try checkResetPreservesCredentials()
         print("Hands control checks passed")
     }
@@ -49,6 +51,14 @@ struct HandsControlCheck {
         require(HandsActionParser.parse(#"{"action":"hotkey","keys":"cmd+l"}"#)?.keys == "cmd+l", "hotkey keeps the chord")
         require(HandsActionParser.parse(#"{"action":"press_key","key":"return"}"#)?.keys == "return", "press_key accepts key")
         require(HandsActionParser.parse(#"{"action":"scroll","x":0.5,"y":0.5,"dx":0,"dy":-120}"#)?.dy == -120, "scroll keeps deltas")
+        let drag = HandsActionParser.parse(#"{"action":"drag","fromX":0.32,"fromY":0.71,"toX":0.48,"toY":0.55,"reason":"Move the knight"}"#)
+        require(drag?.kind == .drag && drag?.point?.x == 0.32 && drag?.point?.y == 0.71, "drag JSON keeps fromX/fromY")
+        require(drag?.destPoint?.x == 0.48 && drag?.destPoint?.y == 0.55, "drag JSON keeps toX/toY")
+        let aliased = HandsActionParser.parse(#"{"action":"drag","x":0.20,"y":0.40,"toX":0.60,"toY":0.80}"#)
+        require(aliased?.kind == .drag && aliased?.point?.x == 0.20 && aliased?.point?.y == 0.40,
+                "drag JSON accepts x/y as the grab point")
+        require(aliased?.destPoint?.x == 0.60 && aliased?.destPoint?.y == 0.80, "drag JSON accepts toX/toY aliases")
+        require(HandsActionParser.parse(#"{"action":"drag","fromX":0.1,"fromY":0.2}"#) == nil, "drag without a drop point is rejected")
         require(HandsActionParser.parse(#"{"action":"wait","ms":250}"#)?.waitMs == 250, "wait keeps the delay")
         require(HandsActionParser.parse(#"{"action":"done","summary":"Opened Safari."}"#)?.summary == "Opened Safari.",
                 "done keeps the completion summary")
@@ -62,6 +72,42 @@ struct HandsControlCheck {
         require(!HandsRisk.isRisky(HandsAction(kind: .click, label: "Search")), "Ordinary Search clicks are not risky")
         require(HandsIntent.isHandsUtterance("open Safari and search for weather"), "Hands accepts any installed app")
         require(HandsIntent.isHandsUtterance("click the search button"), "Click commands are Hands utterances")
+        require(HandsIntent.isHandsUtterance("play the best chess move"), "Play commands are Hands utterances")
+        require(HandsIntent.isHandsUtterance("move the knight to f3"), "Move commands are Hands utterances")
+        require(HandsIntent.isHandsUtterance("drag this piece to e4"), "Drag commands are Hands utterances")
+        require(!HandsIntent.isHandsUtterance("what is the capital of France"), "Informational questions are not Hands utterances")
+    }
+
+    static func checkHandsRouting() {
+        require(VoiceActionRouter.plan(utterance: "play the best chess move", selectedText: "", appName: "Chess").kind == .hands,
+                "Play the best chess move routes to Hands")
+        require(VoiceActionRouter.plan(utterance: "move the knight to f3", selectedText: "", appName: "Chess").kind == .hands,
+                "Move the knight routes to Hands")
+        require(VoiceActionRouter.plan(utterance: "drag this piece to e4", selectedText: "", appName: "Chess").kind == .hands,
+                "Drag this piece routes to Hands")
+        require(VoiceActionRouter.plan(utterance: "what is the capital of France", selectedText: "", appName: "Safari").kind == .answer,
+                "Informational questions stay in plain text answers")
+        require(VoiceActionRouter.plan(utterance: "where is the button", selectedText: "", appName: "Finder").kind == .point,
+                "Where-is button questions stay on the highlight path")
+        require(VoiceActionRouter.plan(utterance: "play the best chess move", selectedText: "", appName: "Chess",
+                                       handsModeEnabled: true, fnHoldActionMode: true).kind == .hands,
+                "Hands routing stays active when Hands mode and Voice-to-Action are on")
+    }
+
+    static func checkCursorInterpolation() {
+        let start = PointD(x: 10, y: 20)
+        let end = PointD(x: 110, y: 220)
+        let path = HandsCursorMotion.interpolate(from: start, to: end, steps: 18)
+        require(path.count == 18, "Cursor interpolation emits the requested step count")
+        require(nearly(path.last?.x ?? -1, 110) && nearly(path.last?.y ?? -1, 220),
+                "Ease-out interpolation finishes on the target")
+        require(path[0].x > start.x && path[0].x < end.x, "The first ease-out step leaves the start toward the target")
+        let mid = path[8]
+        let linearMidX = start.x + (end.x - start.x) * (9.0 / 18.0)
+        require(mid.x > linearMidX, "Ease-out interpolation is ahead of a linear midpoint")
+        require(HandsCursorMotion.easeOut(0) == 0 && HandsCursorMotion.easeOut(1) == 1, "Ease-out stays pinned at the endpoints")
+        require(HandsCursorMotion.moveSteps >= 16 && HandsCursorMotion.moveSteps <= 20, "Cursor travel uses about 16–20 steps")
+        require(HandsCursorMotion.dragSteps >= 18 && HandsCursorMotion.dragSteps <= 24, "Drag travel uses about 18–24 steps")
     }
 
     static func checkCoordinateMapping() {

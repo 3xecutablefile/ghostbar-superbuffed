@@ -121,7 +121,7 @@ struct OpenCodeEventParser {
 }
 
 enum OpenCodePayload {
-    static func build(messages: [AttachmentMessage], store: [String: ChatAttachment]) throws -> [String: Any] {
+    static func build(messages: [AttachmentMessage], store: [String: ChatAttachment], structured: Bool = false) throws -> [String: Any] {
         var files: [[String: Any]] = []
         var total = 0
         let transcript: [[String: Any]] = try messages.enumerated().map { index, message in
@@ -146,6 +146,10 @@ enum OpenCodePayload {
             total += text.utf8.count
             guard total <= AttachmentLimits.sessionBytes else { throw AttachmentError("The OpenCode conversation exceeds 128 MiB. Start a shorter chat.") }
             return ["role": message.role, "content": text, "attachedFiles": names]
+        }
+        if structured {
+            let text = transcript.compactMap { $0["content"] as? String }.joined(separator: "\n\n")
+            return ["text": text, "files": files]
         }
         let json = String(decoding: try JSONSerialization.data(withJSONObject: transcript), as: UTF8.self)
         return ["text": """
@@ -173,10 +177,11 @@ struct OpenCodeService {
     }
 
     func stream(messages: [AttachmentMessage], model: String, store: [String: ChatAttachment],
+                structured: Bool = false,
                 onToken: @escaping (String) async -> Void) async throws {
         guard let executable else { throw OpenCodeError("OpenCode is not installed. Choose Custom in Settings or install OpenCode.") }
         let reference = try OpenCodeConfiguration.modelReference(model)
-        let payload = try OpenCodePayload.build(messages: messages, store: store)
+        let payload = try OpenCodePayload.build(messages: messages, store: store, structured: structured)
         let runtime = try OpenCodeRuntime(executable: executable,
                                          environment: OpenCodeConfiguration.childEnvironment(environment))
         do {

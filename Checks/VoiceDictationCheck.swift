@@ -125,6 +125,16 @@ struct VoiceDictationCheck {
                 "Hands utterances are classified separately from answers")
         require(VoiceActionRouter.plan(utterance: "open Safari and search for weather", selectedText: "", appName: "Finder").kind == .hands,
                 "Hands can target apps beyond TextEdit and Notes")
+        require(VoiceActionRouter.plan(utterance: "play the best chess move", selectedText: "", appName: "Chess").kind == .hands,
+                "Play commands route to Hands")
+        require(VoiceActionRouter.plan(utterance: "move the knight to f3", selectedText: "", appName: "Chess").kind == .hands,
+                "Move commands route to Hands")
+        require(VoiceActionRouter.plan(utterance: "drag this piece to e4", selectedText: "", appName: "Chess").kind == .hands,
+                "Drag commands route to Hands")
+        require(VoiceActionRouter.plan(utterance: "what is the capital of France", selectedText: "", appName: "Safari").kind == .answer,
+                "Informational questions stay answers")
+        require(VoiceActionRouter.plan(utterance: "where is the button", selectedText: "", appName: "Finder").kind == .point,
+                "Where-is button questions stay highlights")
     }
 
     static func checkInjection() {

@@ -70,22 +70,81 @@ enum HandsAllowlist {
 }
 
 enum HandsIntent {
+    private static let informationalPrefixes = [
+        "what is ", "what's ", "whats ", "who is ", "who's ", "whos ",
+        "why ", "why's ", "explain ", "summarize ", "summarise ",
+        "tell me about ", "define ", "describe "
+    ]
+
+    private static let actionPhrases = [
+        "go to ", "switch to ", "double click ", "double-click ",
+        "right click ", "right-click ", "search for ",
+        "turn on ", "turn off ", "zoom in", "zoom out"
+    ]
+
+    private static let actionVerbs: Set<String> = [
+        "open", "launch", "click", "tap", "press", "type", "scroll",
+        "navigate", "search", "play", "move", "drag", "drop", "make", "do",
+        "select", "pick", "close", "minimize", "minimise", "maximize", "maximise",
+        "resize", "copy", "paste", "undo", "redo", "save", "send", "reply",
+        "fill", "submit", "draw", "solve", "win", "next", "back", "refresh",
+        "toggle", "enable", "disable", "set", "change", "pause", "resume",
+        "mute", "unmute", "zoom", "hit", "choose", "write", "clear", "focus",
+        "hover", "swipe", "turn"
+    ]
+
     static func isHandsUtterance(_ utterance: String) -> Bool {
-        let trimmed = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lowered = trimmed.lowercased()
+        let trimmed = stripPunctuation(utterance.trimmingCharacters(in: .whitespacesAndNewlines))
+        var lowered = trimmed.lowercased()
         guard !lowered.isEmpty else { return false }
+        lowered = stripPolitePrefix(lowered)
+        if informationalPrefixes.contains(where: { lowered.hasPrefix($0) }) { return false }
         if HandsAllowlist.plan(utterance: trimmed) != nil || looksLikeOpenAndType(lowered) { return true }
-        let prefixes = [
-            "open ", "launch ", "click ", "tap ", "press ", "type ", "scroll ",
-            "go to ", "navigate ", "switch to ", "double click ", "double-click ",
-            "right click ", "right-click ", "search for ", "search "
-        ]
-        if prefixes.contains(where: { lowered.hasPrefix($0) }) { return true }
+        if actionPhrases.contains(where: { lowered.hasPrefix($0) || lowered == $0.trimmingCharacters(in: .whitespaces) }) {
+            return true
+        }
+        let first = lowered.split(separator: " ").first.map(String.init) ?? ""
+        if actionVerbs.contains(first) {
+            if first == "turn" {
+                return lowered.hasPrefix("turn on") || lowered.hasPrefix("turn off")
+            }
+            return true
+        }
         let needles = [
             " click ", " open ", " type ", " scroll ", " press ", " hotkey",
+            " drag ", " drop ", " play ", " move ",
             " in safari", " in chrome", " in finder", " in notes", " in mail"
         ]
         return needles.contains { lowered.contains($0) }
+    }
+
+    static func isInformationalQuestion(_ utterance: String) -> Bool {
+        let lowered = stripPolitePrefix(stripPunctuation(utterance.trimmingCharacters(in: .whitespacesAndNewlines)).lowercased())
+        if informationalPrefixes.contains(where: { lowered.hasPrefix($0) }) { return true }
+        return ["what ", "who ", "why ", "explain ", "summarize ", "summarise "].contains { lowered.hasPrefix($0) }
+    }
+
+    private static func stripPolitePrefix(_ lowered: String) -> String {
+        let prefixes = ["please ", "can you ", "could you ", "would you ", "will you ", "hey ghostbar ", "ghostbar "]
+        var value = lowered
+        var changed = true
+        while changed {
+            changed = false
+            for prefix in prefixes where value.hasPrefix(prefix) {
+                value = String(value.dropFirst(prefix.count))
+                changed = true
+            }
+        }
+        return value
+    }
+
+    private static func stripPunctuation(_ text: String) -> String {
+        var value = text
+        while let last = value.last, ".!?,".contains(last) {
+            value.removeLast()
+            value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return value
     }
 
     private static func looksLikeOpenAndType(_ lowered: String) -> Bool {

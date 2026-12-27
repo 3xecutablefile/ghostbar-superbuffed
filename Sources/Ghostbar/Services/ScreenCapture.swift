@@ -1,5 +1,16 @@
 import AppKit
 
+enum ScreenRecordingAccess {
+    static let deniedMessage = "Enable Screen Recording for Ghostbar in System Settings → Privacy & Security, then try again"
+
+    @discardableResult
+    static func requestIfNeeded() -> Bool {
+        if CGPreflightScreenCaptureAccess() { return true }
+        CGRequestScreenCaptureAccess()
+        return CGPreflightScreenCaptureAccess()
+    }
+}
+
 func captureScreenBase64(maxWidth: Int = 1440) -> String? {
     captureScreenPNG(maxWidth: maxWidth)?.base64EncodedString()
 }

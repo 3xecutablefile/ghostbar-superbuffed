@@ -14,6 +14,7 @@ final class HandsModeRunner {
     func cancel() {
         loop.stopByUser()
         abort.stop()
+        HandsExecutor.onSynthesizedCursor = nil
         pill.hide()
         ScreenHighlightOverlay.shared.dismissAll()
     }
@@ -23,17 +24,24 @@ final class HandsModeRunner {
             AccessibilityBridge.requestTrust()
             return "Allow Accessibility so Hands mode can control apps on this Mac."
         }
+        guard ScreenRecordingAccess.requestIfNeeded() else {
+            return ScreenRecordingAccess.deniedMessage
+        }
         let settings = OpenSuiteConfig.snapshot(from: .standard)
         confirmRisky = settings.handsConfirmRisky
         loop.start()
         abort.onAbort = { [weak self] in
             self?.loop.abort()
         }
+        HandsExecutor.onSynthesizedCursor = { [weak self] in
+            self?.abort.noteSynthesizedCursor()
+        }
         pill.onStop = { [weak self] in
             self?.loop.stopByUser()
         }
         abort.start()
         pill.show(status: "Watching the screen… (\(loop.statusStepText))")
+        ScreenHighlightOverlay.shared.showHandsPointerAtCurrentCursor()
 
         var lastSummary = "Hands stopped before finishing."
         while loop.shouldContinue {
@@ -47,13 +55,17 @@ final class HandsModeRunner {
             let observation = await HandsObserver.observe()
             abort.noteSynthesizedCursor()
             if !loop.running { break }
-
-            let capture = ScreenGeometryCapture.captureGeometry(imagePNG: observation.png)
-            var image: ChatAttachment?
-            if let png = observation.png {
-                image = ChatAttachment(id: UUID().uuidString, name: "Screen.png", size: png.count,
-                                       kind: .image, bytes: png, text: nil, preview: nil)
+            guard let png = observation.png else {
+                loop.fail()
+                lastSummary = ScreenRecordingAccess.requestIfNeeded()
+                    ? "Hands could not capture the screen."
+                    : ScreenRecordingAccess.deniedMessage
+                break
             }
+
+            let capture = ScreenGeometryCapture.captureGeometry(imagePNG: png)
+            let image = ChatAttachment(id: UUID().uuidString, name: "Screen.png", size: png.count,
+                                       kind: .image, bytes: png, text: nil, preview: nil)
             let history = loop.history.isEmpty ? "(none)" : loop.history.joined(separator: "\n")
             let user = """
             Goal:
@@ -106,8 +118,10 @@ final class HandsModeRunner {
         }
         loop.enforceCap()
         abort.stop()
+        HandsExecutor.onSynthesizedCursor = nil
         pill.hide()
         ScreenHighlightOverlay.shared.dismissHighlight()
+        ScreenHighlightOverlay.shared.fadeOutHandsPointer()
         switch loop.stopReason {
         case .done:
             return lastSummary
@@ -149,9 +163,12 @@ final class HandsModeRunner {
     {"action":"hotkey","keys":"cmd+l"} \
     {"action":"press_key","key":"return"} \
     {"action":"scroll","x":0.5,"y":0.5,"dx":0,"dy":-120} \
+    {"action":"drag","fromX":0.32,"fromY":0.71,"toX":0.48,"toY":0.55,"reason":"Move the chess piece"} \
+    {"action":"drag","x":0.32,"y":0.71,"toX":0.48,"toY":0.55,"reason":"Drag a slider or window"} \
     {"action":"wait","ms":400} \
     {"action":"done","summary":"Opened Safari and searched."} \
     x and y are normalized 0-1 with origin at the top-left of the screenshot unless you pass an Accessibility element rect. \
+    Use drag for chess pieces, sliders, moving windows, and drag-and-drop. fromX/fromY (or x/y) is the grab point and toX/toY is the drop point. \
     Prefer open_app / open_url / hotkeys when they are reliable. Finish with done when the goal is complete. \
     Do not run shell commands.
     """

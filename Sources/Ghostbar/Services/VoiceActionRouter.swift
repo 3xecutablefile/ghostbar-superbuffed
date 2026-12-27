@@ -27,7 +27,8 @@ enum VoiceActionRouter {
         "wipe the", "factory reset"
     ]
 
-    static func plan(utterance: String, selectedText: String, appName: String) -> VoiceActionPlan {
+    static func plan(utterance: String, selectedText: String, appName: String,
+                     handsModeEnabled: Bool = true, fnHoldActionMode: Bool = true) -> VoiceActionPlan {
         let instruction = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowered = instruction.lowercased()
         guard !instruction.isEmpty else { return VoiceActionPlan(kind: .answer, instruction: instruction) }
@@ -49,17 +50,22 @@ enum VoiceActionRouter {
         if matches(lowered, ["open chat", "open ghostbar", "ask in chat"]) {
             return VoiceActionPlan(kind: .openChat, instruction: instruction)
         }
-        if matches(lowered, ["reply", "respond", "draft a reply", "write a reply", "draft reply"]) {
+        if matches(lowered, ["draft a reply", "write a reply", "draft reply"])
+            || ((lowered == "reply" || lowered.hasPrefix("reply ") || lowered.hasPrefix("respond "))
+                && !selectedText.isEmpty) {
             return VoiceActionPlan(kind: .draftReply, instruction: instruction)
         }
         if matches(lowered, ["rewrite", "revise", "edit this", "make this", "shorten", "make it",
                              "fix grammar", "translate", "bullet", "more formal", "friendlier"]) {
             return VoiceActionPlan(kind: selectedText.isEmpty ? .answer : .rewrite, instruction: instruction)
         }
-        if isQuestion(lowered) {
+        if isQuestion(lowered) || HandsIntent.isInformationalQuestion(instruction) {
             return VoiceActionPlan(kind: .answer, instruction: instruction)
         }
-        if HandsIntent.isHandsUtterance(instruction) {
+        if handsModeEnabled && fnHoldActionMode && HandsIntent.isHandsUtterance(instruction) {
+            return VoiceActionPlan(kind: .hands, instruction: instruction)
+        }
+        if !handsModeEnabled && HandsIntent.isHandsUtterance(instruction) {
             return VoiceActionPlan(kind: .hands, instruction: instruction)
         }
         if !selectedText.isEmpty {
