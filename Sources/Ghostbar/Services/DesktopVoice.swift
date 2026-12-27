@@ -206,7 +206,9 @@ final class DesktopVoice {
     private func runAction(_ text: String, token: UUID) async {
         let context = AccessibilityBridge.readFocusContext()
         let spoken = DictationCleanup.local(text)
-        let plan = VoiceActionRouter.plan(utterance: spoken, selectedText: context.selectedText, appName: context.appName)
+        let plan = VoiceActionRouter.plan(utterance: spoken, selectedText: context.selectedText, appName: context.appName,
+                                          handsModeEnabled: settings.handsModeEnabled,
+                                          fnHoldActionMode: settings.fnHoldMode == .action)
         switch plan.kind {
         case .refuse:
             showError("That action is blocked. Ghostbar can rewrite, draft, answer, point, update tasks, copy, or open chat.")
@@ -240,6 +242,10 @@ final class DesktopVoice {
         let target = SpatialQuery.target(from: spoken) ?? spoken
         notch.update(.acting, answer: "Looking for \(target)…")
         ScreenHighlightOverlay.shared.dismissHighlight()
+        guard ScreenRecordingAccess.requestIfNeeded() else {
+            showError(ScreenRecordingAccess.deniedMessage)
+            return
+        }
         let message: String
         if let notchUX {
             message = await notchUX.highlight(query: spoken)
@@ -257,7 +263,7 @@ final class DesktopVoice {
             }
         }
         guard generation == token, !Task.isCancelled else { return }
-        if message.lowercased().contains("could not find") {
+        if message.lowercased().contains("could not find") || message == ScreenRecordingAccess.deniedMessage {
             showError(message)
             return
         }
@@ -287,9 +293,17 @@ final class DesktopVoice {
             showError("Hands mode is off. Enable it in Settings to control apps on this Mac.")
             return
         }
+        guard ScreenRecordingAccess.requestIfNeeded() else {
+            showError(ScreenRecordingAccess.deniedMessage)
+            return
+        }
         notch.update(.acting, answer: "Hands is controlling the Mac…")
         let result = await HandsModeRunner.shared.run(goal: spoken)
         guard generation == token, !Task.isCancelled else { return }
+        if result == ScreenRecordingAccess.deniedMessage {
+            showError(result)
+            return
+        }
         notch.update(.done, answer: result)
         hideSoon(token)
     }

@@ -27,10 +27,12 @@ Open **Task List** from the menu-bar hexagon, the hover-line chevron, or by sayi
 
 1. Capture a ScreenCaptureKit screenshot and a compact Accessibility tree of the frontmost app.
 2. Send the goal, step history, tree, and screenshot to the selected model.
-3. Parse one JSON action: `open_app`, `open_url`, `click`, `double_click`, `right_click`, `type_text`, `hotkey` / `press_key`, `scroll`, `wait`, or `done`.
+3. Parse one JSON action: `open_app`, `open_url`, `click`, `double_click`, `right_click`, `drag`, `type_text`, `hotkey` / `press_key`, `scroll`, `wait`, or `done`.
 4. Execute the action, then observe again, up to 15 steps.
 
-Normalized click coordinates use a top-left origin and are mapped onto Quartz / CGEvent points, including Retina scale and secondary displays. Accessibility element rects can be used instead of normalized points. Each click also flashes a short click-through target ring at the mapped coordinates so the click location is visible.
+Spoken Hands commands include ordinary GUI verbs such as play, move, drag, close, save, and refresh, while informational questions stay in text answers and where-is / show-me questions stay on the highlight path. Hands and visual highlight both require Screen Recording; if it is off, Ghostbar requests access and asks you to enable it in System Settings → Privacy & Security.
+
+Normalized click coordinates use a top-left origin and are mapped onto Quartz / CGEvent points, including Retina scale and secondary displays. Accessibility element rects can be used instead of normalized points. `drag` accepts `fromX`/`fromY`/`toX`/`toY`, and also `x`/`y` as the grab point. The cursor glides to each target, a click-through AI pointer tracks the motion, clicks flash a ripple, and drags draw a short trail. Each click also flashes a short click-through target ring at the mapped coordinates so the click location is visible.
 
 A stealth status pill near the notch shows the current step, for example `Clicking Search… (step 2/15)`, with a **Stop** button. Escape or a manual mouse move aborts immediately. **Settings → Notch → Confirm before risky actions** asks before deletes, sends, and submits. Ordinary clicks, app launches, navigation, and typing run without a prompt on every step. Shell commands stay blocked. Accessibility and Screen Recording permissions are required.
 

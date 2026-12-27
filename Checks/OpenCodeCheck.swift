@@ -88,6 +88,27 @@ struct OpenCodeCheck {
         let payload = try OpenCodePayload.build(messages: messages, store: store)
         let prompt = payload["text"] as! String, files = payload["files"] as! [[String: Any]]
         require(prompt.contains("prior answer") && prompt.contains("cite sources") && prompt.contains("current question [1]") && prompt.contains("notes"), "History, system text, or text attachment was lost")
+        require(prompt.contains("You are the assistant in Ghostbar, a chat application"), "Chat requests keep the Ghostbar assistant wrapper")
+        let handsMessages = [
+            AttachmentMessage(role: "system", content: "You control a Mac through structured GUI actions. Return only one JSON object for the next step.", attachments: []),
+            AttachmentMessage(role: "user", content: "Goal:\nplay the best chess move\n\nAccessibility tree (normalized top-left x,y plus AX rects):\nAXButton \"Play\"", attachments: [image.id])
+        ]
+        let handsPayload = try OpenCodePayload.build(messages: handsMessages, store: [image.id: image], structured: true)
+        let handsPrompt = handsPayload["text"] as! String
+        require(!handsPrompt.contains("You are the assistant in Ghostbar, a chat application"),
+                "Structured Hands requests skip the chat-assistant wrapper")
+        require(!handsPrompt.contains("Reply directly with the answer"),
+                "Structured Hands requests do not ask the model to reply in prose")
+        require(handsPrompt.contains("structured GUI actions") && handsPrompt.contains("play the best chess move") && handsPrompt.contains("Accessibility tree"),
+                "Structured Hands requests keep the JSON-action prompt and Accessibility tree")
+        require((handsPayload["files"] as! [[String: Any]]).count == 1, "Structured Hands requests still attach the screenshot")
+        let highlightMessages = [
+            AttachmentMessage(role: "system", content: "Locate the on-screen control the user asked about. Return only JSON.", attachments: []),
+            AttachmentMessage(role: "user", content: "User request:\nwhere is the button", attachments: [image.id])
+        ]
+        let highlightPrompt = try OpenCodePayload.build(messages: highlightMessages, store: [image.id: image], structured: true)["text"] as! String
+        require(!highlightPrompt.contains("You are the assistant in Ghostbar, a chat application") && highlightPrompt.contains("Return only JSON"),
+                "Structured Highlight requests skip the chat-assistant wrapper")
         require(files.count == 2 && (files[0]["uri"] as! String).hasPrefix("data:image/png;base64,") && (files[1]["uri"] as! String).hasPrefix("data:application/pdf;base64,"), "Images/PDFs must be native byte attachments")
         require((files[0]["name"] as! String).contains("Message 2"), "Historic image was not associated with its original message")
         fails { _ = try OpenCodePayload.build(messages: messages, store: [:]) }

@@ -9,6 +9,7 @@ final class HandsAbortMonitor {
     private var globalMouse: Any?
     private var origin = PointD(x: 0, y: 0)
     private var armed = false
+    private var ignoreUntil = Date.distantPast
 
     func start() {
         stop()
@@ -35,6 +36,7 @@ final class HandsAbortMonitor {
     func noteSynthesizedCursor() {
         let mouse = NSEvent.mouseLocation
         origin = PointD(x: Double(mouse.x), y: Double(mouse.y))
+        ignoreUntil = Date().addingTimeInterval(HandsCursorMotion.abortGrace)
     }
 
     func stop() {
@@ -58,6 +60,7 @@ final class HandsAbortMonitor {
     private func handleMouse() {
         guard armed else { return }
         if HandsExecutor.synthesizing { return }
+        if Date() < ignoreUntil { return }
         let mouse = NSEvent.mouseLocation
         let current = PointD(x: Double(mouse.x), y: Double(mouse.y))
         if HandsAbort.mouseMoved(from: origin, to: current) {

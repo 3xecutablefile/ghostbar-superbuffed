@@ -18,7 +18,7 @@ enum VoiceModelClient {
         var output = ""
         let append: (String) async -> Void = { token in output += token }
         if cfg.source == .openCode {
-            try await OpenCodeService().stream(messages: messages, model: model, store: store, onToken: append)
+            try await OpenCodeService().stream(messages: messages, model: model, store: store, structured: true, onToken: append)
         } else {
             let (request, parser, _) = try WKWebViewWrapper.providerRequest(cfg, messages, model, store)
             let (bytes, response) = try await URLSession.shared.bytes(for: request)

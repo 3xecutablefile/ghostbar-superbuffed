@@ -33,6 +33,8 @@ swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
   Sources/Ghostbar/Config/SettingsReset.swift \
   Sources/Ghostbar/Services/HandsAllowlist.swift Sources/Ghostbar/Services/HandsAction.swift \
   Sources/Ghostbar/Services/HandsLoop.swift Sources/Ghostbar/Services/PointerCoordinateMapper.swift \
+  Sources/Ghostbar/Services/VoiceActionRouter.swift Sources/Ghostbar/Services/SpatialQuery.swift \
+  Sources/Ghostbar/Services/TaskListStore.swift \
   Checks/HandsControlCheck.swift -o .build/checks/hands-control
 .build/checks/hands-control
 swiftc -parse-as-library -target "$target" Checks/UpdateArtifactCheck.swift -o .build/checks/update-artifact

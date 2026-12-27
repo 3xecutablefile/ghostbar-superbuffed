@@ -12,6 +12,9 @@ final class ScreenHighlightOverlay {
     private var localKeyMonitor: Any?
     private var ringPanel: NSPanel?
     private var ringHideWork: DispatchWorkItem?
+    private var handsPanel: NSPanel?
+    private var handsCanvas: HandsPointerCanvas?
+    private var handsHideWork: DispatchWorkItem?
 
     func highlight(appKitRect: RectD, label: String, stealth: Bool) {
         dismissHighlight()
@@ -96,9 +99,106 @@ final class ScreenHighlightOverlay {
         ringPanel = nil
     }
 
+    func showHandsPointerAtCurrentCursor() {
+        let mouse = NSEvent.mouseLocation
+        showHandsPointer(at: PointD(x: Double(mouse.x), y: Double(mouse.y)))
+    }
+
+    func showHandsPointer(at appKitPoint: PointD) {
+        handsHideWork?.cancel()
+        handsHideWork = nil
+        ensureHandsPanel()
+        handsCanvas?.pointer = localHandsPoint(appKitPoint)
+        handsCanvas?.clickFlash = 0
+        handsPanel?.alphaValue = 1
+        handsPanel?.orderFrontRegardless()
+        handsCanvas?.needsDisplay = true
+    }
+
+    func moveHandsPointer(to appKitPoint: PointD) {
+        if handsPanel == nil { showHandsPointer(at: appKitPoint) }
+        handsCanvas?.pointer = localHandsPoint(appKitPoint)
+        handsCanvas?.needsDisplay = true
+    }
+
+    func flashHandsClick(at appKitPoint: PointD) {
+        moveHandsPointer(to: appKitPoint)
+        handsCanvas?.startClickFlash()
+    }
+
+    func beginHandsDragTrail(at appKitPoint: PointD) {
+        moveHandsPointer(to: appKitPoint)
+        handsCanvas?.dragTrail = [localHandsPoint(appKitPoint)]
+        handsCanvas?.needsDisplay = true
+    }
+
+    func extendHandsDragTrail(to appKitPoint: PointD) {
+        moveHandsPointer(to: appKitPoint)
+        handsCanvas?.dragTrail.append(localHandsPoint(appKitPoint))
+        handsCanvas?.needsDisplay = true
+    }
+
+    func endHandsDragTrail() {
+        handsCanvas?.dragTrail = []
+        handsCanvas?.needsDisplay = true
+    }
+
+    func fadeOutHandsPointer() {
+        guard let handsPanel else { return }
+        handsHideWork?.cancel()
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            dismissHandsPointer()
+            return
+        }
+        handsPanel.animator().alphaValue = 0
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor in self?.dismissHandsPointer() }
+        }
+        handsHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+    }
+
+    func dismissHandsPointer() {
+        handsHideWork?.cancel()
+        handsHideWork = nil
+        handsPanel?.orderOut(nil)
+        handsPanel?.contentView = nil
+        handsPanel = nil
+        handsCanvas = nil
+    }
+
     func dismissAll() {
         dismissHighlight()
         dismissClickRing()
+        dismissHandsPointer()
+    }
+
+    private func ensureHandsPanel() {
+        if handsPanel != nil { return }
+        let screens = NSScreen.screens
+        guard let seed = NSScreen.main ?? screens.first else { return }
+        let union = screens.reduce(seed.frame) { $0.union($1.frame) }
+        let window = HighlightPanel(contentRect: union, styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.hidesOnDeactivate = false
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        window.level = .screenSaver
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.sharingType = OpenSuiteConfig.snapshot(from: .standard).stealthMode ? .none : .readOnly
+        let view = HandsPointerCanvas(frame: NSRect(origin: .zero, size: union.size))
+        view.unionOrigin = union.origin
+        window.contentView = view
+        handsPanel = window
+        handsCanvas = view
+    }
+
+    private func localHandsPoint(_ appKitPoint: PointD) -> NSPoint {
+        let origin = handsCanvas?.unionOrigin ?? .zero
+        return NSPoint(x: appKitPoint.x - origin.x, y: appKitPoint.y - origin.y)
     }
 
     private func fadeOutHighlight() {
@@ -295,4 +395,77 @@ private final class ClickRingCanvas: NSView {
         ring.frame = bounds
         ring.add(pulse, forKey: "click")
     }
+}
+
+private final class HandsPointerCanvas: NSView {
+    var unionOrigin = NSPoint.zero
+    var pointer = NSPoint.zero
+    var dragTrail: [NSPoint] = []
+    var clickFlash: CGFloat = 0
+    private var flashTimer: Timer?
+
+    override var isFlipped: Bool { false }
+
+    func startClickFlash() {
+        flashTimer?.invalidate()
+        clickFlash = 1
+        needsDisplay = true
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            clickFlash = 0
+            return
+        }
+        flashTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] timer in
+            Task { @MainActor in
+                guard let self else { timer.invalidate(); return }
+                self.clickFlash -= 0.12
+                if self.clickFlash <= 0 {
+                    self.clickFlash = 0
+                    timer.invalidate()
+                }
+                self.needsDisplay = true
+            }
+        }
+        if let flashTimer { RunLoop.main.add(flashTimer, forMode: .common) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if dragTrail.count >= 2 {
+            let trail = NSBezierPath()
+            trail.move(to: dragTrail[0])
+            for point in dragTrail.dropFirst() { trail.line(to: point) }
+            NSColor(calibratedRed: 0.18, green: 0.82, blue: 1.0, alpha: 0.28).setStroke()
+            trail.lineWidth = 8
+            trail.lineCapStyle = .round
+            trail.stroke()
+            NSColor(calibratedRed: 0.18, green: 0.82, blue: 1.0, alpha: 0.95).setStroke()
+            trail.lineWidth = 2.5
+            trail.stroke()
+        }
+
+        if clickFlash > 0 {
+            let radius = 10 + (1 - clickFlash) * 18
+            NSColor(calibratedRed: 0.18, green: 0.82, blue: 1.0, alpha: 0.85 * clickFlash).setStroke()
+            let ring = NSBezierPath(ovalIn: NSRect(x: pointer.x - radius, y: pointer.y - radius,
+                                                   width: radius * 2, height: radius * 2))
+            ring.lineWidth = 2.5
+            ring.stroke()
+        }
+
+        let tip = pointer
+        let arrow = NSBezierPath()
+        arrow.move(to: tip)
+        arrow.line(to: NSPoint(x: tip.x + 13, y: tip.y - 4))
+        arrow.line(to: NSPoint(x: tip.x + 8, y: tip.y - 6))
+        arrow.line(to: NSPoint(x: tip.x + 16, y: tip.y - 20))
+        arrow.line(to: NSPoint(x: tip.x + 11, y: tip.y - 22))
+        arrow.line(to: NSPoint(x: tip.x + 4, y: tip.y - 9))
+        arrow.close()
+        NSColor(calibratedRed: 0.18, green: 0.82, blue: 1.0, alpha: 0.95).setFill()
+        arrow.fill()
+        NSColor.white.withAlphaComponent(0.9).setStroke()
+        arrow.lineWidth = 1
+        arrow.stroke()
+    }
+
+    deinit { flashTimer?.invalidate() }
 }

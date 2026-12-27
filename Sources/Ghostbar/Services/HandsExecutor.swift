@@ -3,10 +3,25 @@ import AppKit
 @MainActor
 enum HandsExecutor {
     static var synthesizing = false
+    static var onSynthesizedCursor: (() -> Void)?
 
     static func execute(_ action: HandsAction, capture: CaptureGeometry) -> String {
         synthesizing = true
-        defer { synthesizing = false }
+        let result = perform(action, capture: capture)
+        onSynthesizedCursor?()
+        synthesizing = false
+        return result
+    }
+
+    static func resolveQuartzPoint(_ action: HandsAction, capture: CaptureGeometry) -> PointD? {
+        resolveQuartz(point: action.point, axRect: action.axRect, capture: capture)
+    }
+
+    static func resolveQuartzDestPoint(_ action: HandsAction, capture: CaptureGeometry) -> PointD? {
+        resolveQuartz(point: action.destPoint, axRect: nil, capture: capture)
+    }
+
+    private static func perform(_ action: HandsAction, capture: CaptureGeometry) -> String {
         switch action.kind {
         case .openApp:
             return openApp(named: action.name)
@@ -24,6 +39,8 @@ enum HandsExecutor {
             return press(action.keys)
         case .scroll:
             return scroll(action, capture: capture)
+        case .drag:
+            return drag(action, capture: capture)
         case .wait:
             RunLoop.current.run(until: Date().addingTimeInterval(Double(action.waitMs) / 1000))
             return "Waited \(action.waitMs) ms."
@@ -32,12 +49,12 @@ enum HandsExecutor {
         }
     }
 
-    static func resolveQuartzPoint(_ action: HandsAction, capture: CaptureGeometry) -> PointD? {
+    private static func resolveQuartz(point: HandsPoint?, axRect: RectD?, capture: CaptureGeometry) -> PointD? {
         let screens = ScreenGeometryCapture.screens()
-        if let rect = action.axRect {
+        if let rect = axRect {
             return PointerCoordinateMapper.axRectCenterToQuartz(rect)
         }
-        if let point = action.point {
+        if let point {
             return PointerCoordinateMapper.handsPointToQuartz(x: point.x, y: point.y, normalized: point.normalized,
                                                              capture: capture, screens: screens)
         }
@@ -83,16 +100,17 @@ enum HandsExecutor {
     private enum ClickKind { case left, double, right }
 
     private static func click(_ action: HandsAction, capture: CaptureGeometry, kind: ClickKind) -> String {
-        guard let point = resolveQuartzPoint(action, capture: capture) else { return "Click is missing coordinates." }
-        let screens = ScreenGeometryCapture.screens()
-        let appKit = PointerCoordinateMapper.axPointToAppKit(point, screens: screens)
-        let clampedAppKit = PointerCoordinateMapper.clamp(appKit, screens: screens)
-        let quartz = PointerCoordinateMapper.appKitPointToQuartz(clampedAppKit, screens: screens)
+        guard let quartz = clampedQuartz(resolveQuartzPoint(action, capture: capture)) else {
+            return "Click is missing coordinates."
+        }
         ScreenHighlightOverlay.shared.dismissHighlight()
-        ScreenHighlightOverlay.shared.showClickRing(at: clampedAppKit)
+        animateCursor(to: quartz, dragged: false)
+        let screens = ScreenGeometryCapture.screens()
+        let appKit = PointerCoordinateMapper.axPointToAppKit(quartz, screens: screens)
+        ScreenHighlightOverlay.shared.showClickRing(at: appKit)
+        ScreenHighlightOverlay.shared.flashHandsClick(at: appKit)
         let cg = CGPoint(x: quartz.x, y: quartz.y)
         let source = CGEventSource(stateID: .hidSystemState)
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: cg, mouseButton: .left)?.post(tap: .cghidEventTap)
         switch kind {
         case .left:
             postMouse(.leftMouseDown, .leftMouseUp, button: .left, at: cg, source: source, clicks: 1)
@@ -102,7 +120,33 @@ enum HandsExecutor {
         case .right:
             postMouse(.rightMouseDown, .rightMouseUp, button: .right, at: cg, source: source, clicks: 1)
         }
+        onSynthesizedCursor?()
         return "Clicked at \(Int(quartz.x)), \(Int(quartz.y))."
+    }
+
+    private static func drag(_ action: HandsAction, capture: CaptureGeometry) -> String {
+        guard let from = clampedQuartz(resolveQuartzPoint(action, capture: capture)),
+              let to = clampedQuartz(resolveQuartzDestPoint(action, capture: capture)) else {
+            return "Drag is missing coordinates."
+        }
+        ScreenHighlightOverlay.shared.dismissHighlight()
+        animateCursor(to: from, dragged: false)
+        let screens = ScreenGeometryCapture.screens()
+        let fromAppKit = PointerCoordinateMapper.axPointToAppKit(from, screens: screens)
+        ScreenHighlightOverlay.shared.beginHandsDragTrail(at: fromAppKit)
+        let source = CGEventSource(stateID: .hidSystemState)
+        let start = CGPoint(x: from.x, y: from.y)
+        CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+        onSynthesizedCursor?()
+        animateCursor(to: to, dragged: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(HandsCursorMotion.dragPause))
+        let end = CGPoint(x: to.x, y: to.y)
+        CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+        ScreenHighlightOverlay.shared.endHandsDragTrail()
+        onSynthesizedCursor?()
+        return "Dragged from \(Int(from.x)), \(Int(from.y)) to \(Int(to.x)), \(Int(to.y))."
     }
 
     private static func postMouse(_ down: CGEventType, _ up: CGEventType, button: CGMouseButton, at point: CGPoint,
@@ -155,14 +199,59 @@ enum HandsExecutor {
     }
 
     private static func scroll(_ action: HandsAction, capture: CaptureGeometry) -> String {
-        guard let point = resolveQuartzPoint(action, capture: capture) else { return "Scroll is missing coordinates." }
-        let cg = CGPoint(x: point.x, y: point.y)
+        guard let quartz = clampedQuartz(resolveQuartzPoint(action, capture: capture)) else {
+            return "Scroll is missing coordinates."
+        }
+        animateCursor(to: quartz, dragged: false)
+        let cg = CGPoint(x: quartz.x, y: quartz.y)
         let source = CGEventSource(stateID: .hidSystemState)
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: cg, mouseButton: .left)?.post(tap: .cghidEventTap)
         let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
                             wheel1: Int32(action.dy.rounded()), wheel2: Int32(action.dx.rounded()), wheel3: 0)
         event?.location = cg
         event?.post(tap: .cghidEventTap)
+        onSynthesizedCursor?()
         return "Scrolled."
+    }
+
+    private static func clampedQuartz(_ point: PointD?) -> PointD? {
+        guard let point else { return nil }
+        let screens = ScreenGeometryCapture.screens()
+        let appKit = PointerCoordinateMapper.axPointToAppKit(point, screens: screens)
+        let clampedAppKit = PointerCoordinateMapper.clamp(appKit, screens: screens)
+        return PointerCoordinateMapper.appKitPointToQuartz(clampedAppKit, screens: screens)
+    }
+
+    private static func currentQuartz() -> PointD {
+        let screens = ScreenGeometryCapture.screens()
+        let mouse = NSEvent.mouseLocation
+        return PointerCoordinateMapper.appKitPointToQuartz(
+            PointD(x: Double(mouse.x), y: Double(mouse.y)), screens: screens)
+    }
+
+    private static func animateCursor(to target: PointD, dragged: Bool) {
+        let start = currentQuartz()
+        let steps = dragged ? HandsCursorMotion.dragSteps : HandsCursorMotion.moveSteps
+        let duration = dragged ? HandsCursorMotion.dragDuration : HandsCursorMotion.moveDuration
+        let path = HandsCursorMotion.interpolate(from: start, to: target, steps: steps)
+        let delay = duration / Double(max(path.count, 1))
+        let source = CGEventSource(stateID: .hidSystemState)
+        let eventType: CGEventType = dragged ? .leftMouseDragged : .mouseMoved
+        let screens = ScreenGeometryCapture.screens()
+        ScreenHighlightOverlay.shared.showHandsPointer(
+            at: PointerCoordinateMapper.axPointToAppKit(start, screens: screens))
+        for point in path {
+            let cg = CGPoint(x: point.x, y: point.y)
+            CGWarpMouseCursorPosition(cg)
+            CGEvent(mouseEventSource: source, mouseType: eventType, mouseCursorPosition: cg, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+            let appKit = PointerCoordinateMapper.axPointToAppKit(point, screens: screens)
+            ScreenHighlightOverlay.shared.moveHandsPointer(to: appKit)
+            if dragged {
+                ScreenHighlightOverlay.shared.extendHandsDragTrail(to: appKit)
+            }
+            onSynthesizedCursor?()
+            RunLoop.current.run(until: Date().addingTimeInterval(delay))
+        }
+        onSynthesizedCursor?()
     }
 }

@@ -10,6 +10,7 @@ enum HandsActionKind: String, Equatable {
     case hotkey
     case pressKey = "press_key"
     case scroll
+    case drag
     case wait
     case done
 }
@@ -28,6 +29,7 @@ struct HandsAction: Equatable {
     var keys: String = ""
     var summary: String = ""
     var point: HandsPoint?
+    var destPoint: HandsPoint?
     var axRect: RectD?
     var dx: Double = 0
     var dy: Double = 0
@@ -45,6 +47,7 @@ struct HandsAction: Equatable {
         case .typeText: return "Typing"
         case .hotkey, .pressKey: return keys.isEmpty ? "Pressing key" : "Pressing \(keys)"
         case .scroll: return "Scrolling"
+        case .drag: return "Dragging"
         case .wait: return "Waiting"
         case .done: return summary.isEmpty ? "Done" : summary
         }
@@ -90,6 +93,22 @@ enum HandsActionParser {
             let normalized = bool(json["normalized"]) ?? (x >= 0 && x <= 1 && y >= 0 && y <= 1)
             action.point = HandsPoint(x: x, y: y, normalized: normalized)
         }
+        if kind == .drag {
+            let fromX = double(json["fromX"]) ?? double(json["from_x"]) ?? double(json["x"])
+            let fromY = double(json["fromY"]) ?? double(json["from_y"]) ?? double(json["y"])
+            let toX = double(json["toX"]) ?? double(json["to_x"])
+            let toY = double(json["toY"]) ?? double(json["to_y"])
+            if let fromX, let fromY {
+                let normalized = bool(json["normalized"]) ?? (fromX >= 0 && fromX <= 1 && fromY >= 0 && fromY <= 1
+                    && (toX ?? 0) >= 0 && (toX ?? 0) <= 1 && (toY ?? 0) >= 0 && (toY ?? 0) <= 1)
+                action.point = HandsPoint(x: fromX, y: fromY, normalized: normalized)
+            }
+            if let toX, let toY {
+                let normalized = action.point?.normalized
+                    ?? (bool(json["normalized"]) ?? (toX >= 0 && toX <= 1 && toY >= 0 && toY <= 1))
+                action.destPoint = HandsPoint(x: toX, y: toY, normalized: normalized)
+            }
+        }
         switch kind {
         case .openApp:
             return action.name.isEmpty ? nil : action
@@ -97,6 +116,8 @@ enum HandsActionParser {
             return sanitizedURL(action.url) == nil ? nil : action
         case .click, .doubleClick, .rightClick, .scroll:
             return (action.point != nil || action.axRect != nil) ? action : nil
+        case .drag:
+            return (action.point != nil && action.destPoint != nil) ? action : nil
         case .typeText:
             return action.text.isEmpty ? nil : action
         case .hotkey, .pressKey:
@@ -114,10 +135,14 @@ enum HandsActionParser {
     }
 
     private static func normalizeKind(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: "-", with: "_")
             .replacingOccurrences(of: " ", with: "_")
+        switch normalized {
+        case "drag_and_drop", "dragdrop", "drag_drop": return "drag"
+        default: return normalized
+        }
     }
 
     private static func string(_ value: Any?) -> String? {
@@ -219,5 +244,30 @@ enum HandsKeyMap {
         "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47,
         "`": 50
     ]
+}
+
+enum HandsCursorMotion {
+    static let moveSteps = 18
+    static let moveDuration: Double = 0.22
+    static let dragSteps = 20
+    static let dragDuration: Double = 0.32
+    static let dragPause: Double = 0.03
+    static let abortGrace: Double = 0.08
+
+    static func easeOut(_ t: Double) -> Double {
+        let x = min(1, max(0, t))
+        return 1 - (1 - x) * (1 - x)
+    }
+
+    static func interpolate(from start: PointD, to end: PointD, steps: Int) -> [PointD] {
+        let count = max(steps, 1)
+        return (1...count).map { index in
+            let t = easeOut(Double(index) / Double(count))
+            return PointD(
+                x: start.x + (end.x - start.x) * t,
+                y: start.y + (end.y - start.y) * t
+            )
+        }
+    }
 }
 
