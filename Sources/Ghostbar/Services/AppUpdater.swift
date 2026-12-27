@@ -58,7 +58,46 @@ final class AppUpdater: NSObject {
     var onStateChange: (() -> Void)?
     private(set) var isAvailable = false
     private(set) var hasUpdateReminder = false
+    private(set) var readyUpdateVersion: String?
     private(set) var unavailabilityReason = "Updates require a packaged app with an update feed and signing key."
+    private var immediateInstallationHandler: (() -> Void)?
+
+    var hasReadyUpdate: Bool { readyUpdateVersion != nil && immediateInstallationHandler != nil }
+
+    var installAndRelaunchMenuTitle: String? {
+        guard let version = readyUpdateVersion, hasReadyUpdate else { return nil }
+        return Self.installReadyMenuTitle(for: version)
+    }
+
+    static func installReadyMenuTitle(for version: String) -> String {
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bare: String
+        if trimmed.lowercased().hasPrefix("v"), trimmed.count > 1 {
+            bare = String(trimmed.dropFirst())
+        } else {
+            bare = trimmed
+        }
+        let shown = bare.isEmpty ? "unknown" : bare
+        return "Update Ready (v\(shown)) — Install & Relaunch"
+    }
+
+    /// Records a downloaded update that Sparkle is holding until quit, and keeps
+    /// the immediate install handler so the menu can relaunch without waiting.
+    func markDownloadedUpdateReady(version: String, install: @escaping () -> Void) {
+        precondition(Thread.isMainThread)
+        readyUpdateVersion = version
+        immediateInstallationHandler = install
+        onStateChange?()
+    }
+
+    func installReadyUpdate() {
+        precondition(Thread.isMainThread)
+        guard let install = immediateInstallationHandler else { return }
+        immediateInstallationHandler = nil
+        readyUpdateVersion = nil
+        onStateChange?()
+        install()
+    }
 
     #if canImport(Sparkle)
     private var controller: SPUStandardUpdaterController?
@@ -96,15 +135,16 @@ final class AppUpdater: NSObject {
         #if canImport(Sparkle)
         guard controller == nil else { return }
         let controller = SPUStandardUpdaterController(startingUpdater: false,
-                                                     updaterDelegate: nil,
+                                                     updaterDelegate: self,
                                                      userDriverDelegate: self)
         self.controller = controller
         do {
             try controller.updater.start()
             isAvailable = true
             // Info.plist supplies defaults. Never overwrite the user's persisted
-            // choices on launch. Sparkle schedules checks/downloads and installs
-            // eligible automatic updates on normal quit, without forcing a restart.
+            // choices on launch. Sparkle schedules checks/downloads; a staged
+            // automatic update is offered as Install & Relaunch and still
+            // installs on a normal quit if the user does not relaunch sooner.
             observations = [
                 controller.updater.observe(\.canCheckForUpdates) { [weak self] _, _ in
                     DispatchQueue.main.async { self?.onStateChange?() }
@@ -151,6 +191,19 @@ final class AppUpdater: NSObject {
 }
 
 #if canImport(Sparkle)
+extension AppUpdater: SPUUpdaterDelegate {
+    func updater(_ updater: SPUUpdater,
+                 willInstallUpdateOnQuit item: SUAppcastItem,
+                 immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        // Take the immediate handler so a long-running menu-bar session can
+        // install without waiting for a manual quit. Returning YES stalls later
+        // update cycles until this staged update is installed; Sparkle still
+        // installs on quit if the user never chooses Install & Relaunch.
+        markDownloadedUpdateReady(version: item.displayVersionString, install: immediateInstallHandler)
+        return true
+    }
+}
+
 extension AppUpdater: SPUStandardUserDriverDelegate {
     var supportsGentleScheduledUpdateReminders: Bool { true }
 
