@@ -5,6 +5,7 @@ final class NotchUXController {
     private let hover = NotchHoverLine()
     private let tasks = NotchTaskList()
     private let pointer = UIPointerOverlay()
+    private let highlightOverlay = ScreenHighlightOverlay.shared
     var openChat: (() -> Void)?
 
     func start() {
@@ -17,6 +18,7 @@ final class NotchUXController {
         hover.stop()
         tasks.hide()
         pointer.dismiss()
+        highlightOverlay.dismissAll()
     }
 
     func reload() {
@@ -52,7 +54,28 @@ final class NotchUXController {
         pointer.point(at: point, label: label, stealth: stealth)
     }
 
+    func highlight(rect: RectD, label: String) {
+        pointer.dismiss()
+        let stealth = OpenSuiteConfig.snapshot(from: .standard).stealthMode
+        highlightOverlay.highlight(appKitRect: rect, label: label, stealth: stealth)
+    }
+
+    func highlight(query: String) async -> String {
+        do {
+            let hit = try await HighlightLocator.locate(query: query)
+            highlight(rect: hit.rect, label: hit.label)
+            return hit.message
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func showClickRing(at point: PointD) {
+        highlightOverlay.showClickRing(at: point)
+    }
+
     func dismissPointer() {
         pointer.dismiss()
+        highlightOverlay.dismissAll()
     }
 }

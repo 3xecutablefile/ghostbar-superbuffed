@@ -88,6 +88,8 @@ enum HandsExecutor {
         let appKit = PointerCoordinateMapper.axPointToAppKit(point, screens: screens)
         let clampedAppKit = PointerCoordinateMapper.clamp(appKit, screens: screens)
         let quartz = PointerCoordinateMapper.appKitPointToQuartz(clampedAppKit, screens: screens)
+        ScreenHighlightOverlay.shared.dismissHighlight()
+        ScreenHighlightOverlay.shared.showClickRing(at: clampedAppKit)
         let cg = CGPoint(x: quartz.x, y: quartz.y)
         let source = CGEventSource(stateID: .hidSystemState)
         CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: cg, mouseButton: .left)?.post(tap: .cghidEventTap)

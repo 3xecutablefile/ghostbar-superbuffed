@@ -54,7 +54,7 @@ local configuration.
   are in [docs/VoiceDictation.md](docs/VoiceDictation.md).
 - **Notch hover line**, **Where's X? pointer**, and a **notch task list**. A thin
   white line hugs the MacBook notch, retracts when idle, and expands as the mouse
-  approaches. Spatial questions draw a stealth pointer at the matching control.
+  approaches. Spatial questions draw a highlight box, pulse, and labeled arrow on the matching control.
   Tasks persist in `~/.config/opensuite/` and Application Support.
   **Hands mode** can control installed Mac apps through a multi-step screen loop.
   Details are in [docs/NotchUX.md](docs/NotchUX.md).
@@ -303,7 +303,7 @@ Transcription fills the input box; press Enter to send it.
 Optional **system-wide dictation** and **voice-to-action** use the same local
 Whisper pipeline. Enable them in **Settings → Voice**. Dictation inserts cleaned
 text into the focused field of any app. Voice-to-action reads the current
-selection and optional screen context, then rewrites, drafts, points at a
+selection and optional screen context, then rewrites, drafts, highlights a
 control, updates the notch task list, or answers in the overlay. Both modes need
 Microphone access; inserting or reading another app's text needs Accessibility.
 They stay off until you enable them. **Hold Fn + Control** is the default

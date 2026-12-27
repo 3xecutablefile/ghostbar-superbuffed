@@ -15,6 +15,7 @@ final class HandsModeRunner {
         loop.stopByUser()
         abort.stop()
         pill.hide()
+        ScreenHighlightOverlay.shared.dismissAll()
     }
 
     func run(goal: String) async -> String {
@@ -41,6 +42,7 @@ final class HandsModeRunner {
                 break
             }
             guard let step = loop.beginStep() else { break }
+            ScreenHighlightOverlay.shared.dismissHighlight()
             pill.update("Watching the screen… (step \(step)/\(HandsLoop.maxSteps))")
             let observation = await HandsObserver.observe()
             abort.noteSynthesizedCursor()
@@ -105,6 +107,7 @@ final class HandsModeRunner {
         loop.enforceCap()
         abort.stop()
         pill.hide()
+        ScreenHighlightOverlay.shared.dismissHighlight()
         switch loop.stopReason {
         case .done:
             return lastSummary

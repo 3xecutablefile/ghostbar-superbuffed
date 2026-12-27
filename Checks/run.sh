@@ -22,6 +22,12 @@ swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
   Sources/Ghostbar/Services/TaskListStore.swift Sources/Ghostbar/Services/SpatialQuery.swift \
   Sources/Ghostbar/Services/NotchHoverLayout.swift Checks/NotchUXCheck.swift -o .build/checks/notch-ux
 .build/checks/notch-ux
+swiftc -target "$target" Sources/Ghostbar/Services/DictationCleanup.swift \
+  Sources/Ghostbar/Services/VoiceActionRouter.swift Sources/Ghostbar/Services/SpatialQuery.swift \
+  Sources/Ghostbar/Services/TaskListStore.swift Sources/Ghostbar/Services/HandsAllowlist.swift \
+  Sources/Ghostbar/Services/PointerCoordinateMapper.swift Sources/Ghostbar/Services/HighlightAction.swift \
+  Checks/HighlightCheck.swift -o .build/checks/highlight
+.build/checks/highlight
 swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
   Sources/Ghostbar/Config/FnHoldMachine.swift Sources/Ghostbar/Config/FnControlHoldMachine.swift \
   Sources/Ghostbar/Config/SettingsReset.swift \
