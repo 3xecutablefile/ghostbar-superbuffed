@@ -69,7 +69,7 @@ struct FnControlHoldMachine: Equatable {
 
     mutating func handleDebounceElapsed(at time: TimeInterval) -> FnHoldEvent? {
         guard chordDown, pending, !cancelled, let start = pendingSince else { return nil }
-        guard time - start >= debounce else { return nil }
+        guard time - start + 0.000_001 >= debounce else { return nil }
         return beginRecording()
     }
 

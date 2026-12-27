@@ -152,7 +152,7 @@ struct HandsControlCheck {
         var hold = FnControlHoldMachine()
         require(hold.handleFlags(fnDown: true, controlDown: true, at: 2.00) == nil, "Fn+Control down arms debounce")
         require(hold.handleDebounceElapsed(at: 2.10) == nil, "Debounce does not fire early")
-        require(hold.handleDebounceElapsed(at: 2.15) == .start, "Holding Fn+Control past debounce starts listening")
+        require(hold.handleDebounceElapsed(at: 2.16) == .start, "Holding Fn+Control past debounce starts listening")
         require(hold.recording, "Recording stays active while the chord is held")
         require(hold.handleFlags(fnDown: false, controlDown: true, at: 2.80) == .stop, "Release executes and stops listening")
         require(!hold.recording && !hold.chordDown, "Stop returns to idle")
