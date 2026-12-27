@@ -45,6 +45,36 @@ struct AppUpdaterCheck {
         updater.checkForUpdates()
         updater.setAutomaticUpdatesEnabled(true)
         precondition(!updater.automaticallyChecksForUpdates && !updater.automaticallyDownloadsUpdates)
-        print("App updater configuration and standalone isolation checks passed")
+
+        // Idle: no staged update, Install & Relaunch is a no-op.
+        precondition(!updater.hasReadyUpdate)
+        precondition(updater.readyUpdateVersion == nil)
+        precondition(updater.installAndRelaunchMenuTitle == nil)
+        updater.installReadyUpdate()
+        precondition(!updater.hasReadyUpdate)
+
+        var stateChanges = 0
+        updater.onStateChange = { stateChanges += 1 }
+
+        var installCount = 0
+        updater.markDownloadedUpdateReady(version: "1.4.9") { installCount += 1 }
+        precondition(updater.hasReadyUpdate)
+        precondition(updater.readyUpdateVersion == "1.4.9")
+        precondition(updater.installAndRelaunchMenuTitle == "Update Ready (v1.4.9) — Install & Relaunch")
+        precondition(AppUpdater.installReadyMenuTitle(for: "v1.4.9") == "Update Ready (v1.4.9) — Install & Relaunch")
+        precondition(stateChanges == 1)
+        precondition(installCount == 0)
+
+        updater.installReadyUpdate()
+        precondition(installCount == 1, "Install & Relaunch must invoke the stored Sparkle installation callback")
+        precondition(!updater.hasReadyUpdate)
+        precondition(updater.readyUpdateVersion == nil)
+        precondition(updater.installAndRelaunchMenuTitle == nil)
+        precondition(stateChanges == 2)
+
+        updater.installReadyUpdate()
+        precondition(installCount == 1 && !updater.hasReadyUpdate)
+
+        print("App updater configuration, standalone isolation, and update-ready install checks passed")
     }
 }

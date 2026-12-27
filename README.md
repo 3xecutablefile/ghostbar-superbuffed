@@ -15,7 +15,8 @@ local configuration.
   text from the top pages using Scrapling, and sends that evidence to your chosen chat model.
   Off makes an ordinary chat request. No hosted OpenAI/Azure search tool is used.
 - **Automatic software updates** through Sparkle, with signed update feeds and
-  downloads, a **Check for Updates…** menu command, and an **Automatically Update** toggle.
+  downloads, a **Check for Updates…** menu command, an **Automatically Update** toggle,
+  and an **Update Ready — Install & Relaunch** menu command once a background download is staged.
 - A **Sources** list beneath searched answers, with links that open in your
   default browser. Markdown links in answers are clickable too.
 - Streaming that preserves UTF-8 across network chunks, handles provider errors,
@@ -109,11 +110,15 @@ The upstream Homebrew cask and upstream releases do not contain this fork's chan
 Install an updater-enabled Ghostbar Superbuffed build once. Older builds cannot
 update themselves because they do not contain the updater. After that, the app
 checks the public stable-release feed every **6 hours**, downloads available
-updates in the background and installs eligible updates when you normally quit.
-It does not force a restart or interrupt an active chat. If an update needs your
-attention, the menu shows an update reminder. **Check for Updates…** opens the
-standard update interface; **Automatically Update** enables/disables both scheduled
-checks and automatic downloads, and your choice persists.
+updates in the background, and keeps a staged update ready until you install it.
+When a download is ready, the menu-bar icon shows a small badge and the menu
+starts with **Update Ready (vX.Y.Z) — Install & Relaunch**, which installs the
+staged update and relaunches immediately. Ghostbar still installs that update on
+a normal quit if you leave it staged. Automatic downloads do not interrupt an
+active chat. If an update needs your attention before it is downloaded, the menu
+shows an update reminder. **Check for Updates…** opens the standard update
+interface; **Automatically Update** enables/disables both scheduled checks and
+automatic downloads, and your choice persists.
 
 Both the feed and the downloaded archive are signed with Ed25519. Sparkle verifies
 the archive before extraction. The app embeds only the **public verification key**;

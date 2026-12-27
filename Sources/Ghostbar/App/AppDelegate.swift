@@ -13,7 +13,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        appUpdater.onStateChange = { [weak self] in self?.refreshUpdateMenuItems() }
+        appUpdater.onStateChange = { [weak self] in self?.refreshUpdatePresentation() }
         appUpdater.start()
         voice.start()
         desktopVoice.chatIsRecording = { [weak self] in self?.chatWindow?.webView.isRecording == true }
@@ -23,9 +23,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notchUX.openChat = { [weak self] in self?.toggleChat() }
         notchUX.start()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = statusItem?.button {
-            button.title = "⬡"
-        }
+        refreshStatusItemBadge()
         buildMenu()
         addEditMenu()
         try? FileManager.default.createDirectory(
@@ -105,6 +103,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let appMenu = NSMenu()
         appMenu.autoenablesItems = false
         addUpdateMenuItems(to: appMenu)
+        syncInstallReadyMenuItem(in: appMenu, pinToTop: true)
         appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: "Quit", action: #selector(quit), keyEquivalent: "q"))
         appMenuItem.submenu = appMenu
@@ -130,6 +129,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
+        syncInstallReadyMenuItem(in: menu, pinToTop: true)
         let openItem = NSMenuItem(title: "Open chat", action: #selector(toggleChat), keyEquivalent: "")
         openItem.target = self
         openItem.isEnabled = true
@@ -182,7 +182,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        refreshUpdateMenuItems()
+        refreshUpdatePresentation()
         statusMenuIsOpen = true
         chatWindow?.setStatusMenuTracking(true)
     }
@@ -227,14 +227,71 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshUpdateMenuItems(in: menu)
     }
 
+    private func refreshUpdatePresentation() {
+        refreshStatusItemBadge()
+        refreshUpdateMenuItems()
+    }
+
+    private func refreshStatusItemBadge() {
+        guard let button = statusItem?.button else { return }
+        if appUpdater.hasReadyUpdate {
+            button.title = "⬡●"
+            button.toolTip = appUpdater.installAndRelaunchMenuTitle
+        } else {
+            button.title = "⬡"
+            button.toolTip = nil
+        }
+    }
+
     private func refreshUpdateMenuItems() {
-        if let menu = statusItem?.menu { refreshUpdateMenuItems(in: menu) }
-        if let menu = NSApp.mainMenu?.items.first?.submenu { refreshUpdateMenuItems(in: menu) }
+        if let menu = statusItem?.menu {
+            syncInstallReadyMenuItem(in: menu, pinToTop: true)
+            refreshUpdateMenuItems(in: menu)
+        }
+        if let menu = NSApp.mainMenu?.items.first?.submenu {
+            syncInstallReadyMenuItem(in: menu, pinToTop: true)
+            refreshUpdateMenuItems(in: menu)
+        }
+    }
+
+    private func syncInstallReadyMenuItem(in menu: NSMenu, pinToTop: Bool) {
+        let itemID = NSUserInterfaceItemIdentifier("installReadyUpdate")
+        let separatorID = NSUserInterfaceItemIdentifier("installReadyUpdateSeparator")
+        if let existing = menu.items.first(where: { $0.identifier == itemID }) {
+            if let title = appUpdater.installAndRelaunchMenuTitle {
+                existing.title = title
+                existing.isEnabled = true
+                existing.toolTip = "Install the downloaded update and relaunch Ghostbar Superbuffed."
+                return
+            }
+            if let index = menu.items.firstIndex(of: existing) {
+                menu.removeItem(at: index)
+                if index < menu.numberOfItems, menu.item(at: index)?.identifier == separatorID {
+                    menu.removeItem(at: index)
+                }
+            }
+            return
+        }
+        guard pinToTop, let title = appUpdater.installAndRelaunchMenuTitle else { return }
+        let item = NSMenuItem(title: title, action: #selector(installReadyUpdate), keyEquivalent: "")
+        item.target = self
+        item.identifier = itemID
+        item.isEnabled = true
+        item.toolTip = "Install the downloaded update and relaunch Ghostbar Superbuffed."
+        menu.insertItem(item, at: 0)
+        let separator = NSMenuItem.separator()
+        separator.identifier = separatorID
+        menu.insertItem(separator, at: 1)
     }
 
     private func refreshUpdateMenuItems(in menu: NSMenu) {
         for item in menu.items {
             switch item.identifier?.rawValue {
+            case "installReadyUpdate":
+                if let title = appUpdater.installAndRelaunchMenuTitle {
+                    item.title = title
+                    item.isEnabled = true
+                }
             case "checkForUpdates":
                 item.title = appUpdater.hasUpdateReminder ? "Check for Updates… — Update Available" : "Check for Updates…"
                 item.isEnabled = appUpdater.canCheckForUpdates
@@ -244,7 +301,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.state = appUpdater.automaticallyChecksForUpdates
                     ? (appUpdater.automaticallyDownloadsUpdates ? .on : .mixed) : .off
                 item.toolTip = appUpdater.isAvailable
-                    ? "Check and download automatically. Eligible updates install when you quit; your chat is not interrupted."
+                    ? "Check and download automatically. A downloaded update can be installed from the menu or when you quit; your chat is not interrupted."
                     : appUpdater.unavailabilityReason
             default: break
             }
@@ -254,6 +311,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func checkForUpdates() {
         // Let AppKit finish menu tracking before Sparkle presents its update UI.
         DispatchQueue.main.async { [weak self] in self?.appUpdater.checkForUpdates() }
+    }
+
+    @objc private func installReadyUpdate() {
+        // Let AppKit finish menu tracking before Sparkle relaunches the app.
+        DispatchQueue.main.async { [weak self] in self?.appUpdater.installReadyUpdate() }
     }
 
     @objc private func toggleAutomaticUpdates() {
