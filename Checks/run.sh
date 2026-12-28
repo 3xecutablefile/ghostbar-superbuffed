@@ -29,6 +29,7 @@ swiftc -target "$target" Sources/Ghostbar/Config/RequiredPermissionsStatus.swift
   -o .build/checks/permissions-hud
 .build/checks/permissions-hud
 swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
+  Sources/Ghostbar/Config/FnHoldMachine.swift Sources/Ghostbar/Config/FnControlHoldMachine.swift \
   Sources/Ghostbar/Services/WakeWordMatcher.swift Sources/Ghostbar/Config/OrbHUDMachine.swift \
   Sources/Ghostbar/Services/OpenCodePromptIntent.swift Sources/Ghostbar/Services/VoiceActionRouter.swift \
   Sources/Ghostbar/Services/SpatialQuery.swift Sources/Ghostbar/Services/TaskListStore.swift \
