@@ -10,6 +10,9 @@ struct HighlightHit: Equatable {
 enum HighlightLocator {
     static func locate(query: String) async throws -> HighlightHit {
         ScreenHighlightOverlay.shared.dismissHighlight()
+        guard PermissionsGate.shared.ensureReady() else {
+            throw AttachmentError("Allow Accessibility, Microphone, and Screen Recording so Ghostbar can highlight on-screen controls.")
+        }
         guard ScreenRecordingAccess.requestIfNeeded() else {
             throw AttachmentError(ScreenRecordingAccess.deniedMessage)
         }

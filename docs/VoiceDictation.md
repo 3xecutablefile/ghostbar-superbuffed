@@ -5,7 +5,7 @@ Ghostbar Superbuffed can dictate into any macOS app and run cursor-context voice
 ## Dictation
 
 1. Install whisper.cpp and a GGML model, as described in the README.
-2. Open **Settings → Voice**, enable **system-wide dictation**, and allow Microphone and Accessibility.
+2. Open **Settings → Voice**, enable **system-wide dictation**, and grant the required Accessibility, Microphone, and Screen & System Audio Recording permissions. Ghostbar shows a **Required Permissions** panel on launch, and again if Hold Fn + Control, Hands, or highlight starts while any of those three is missing.
 3. Focus a text field in any app.
 4. Press **Control+Option+Command+D** to start and press it again to stop, or switch the mode to **Push to talk** and hold the shortcut. You can also set the push-to-talk trigger to **Hold Fn + Control** or **Hold Fn** and choose **Dictation**.
 

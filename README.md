@@ -302,7 +302,7 @@ curl -fL --retry 2 \
 
 This English-only model is about 190 MB. Ghostbar discovers it automatically if
 another model is not already present in a higher-priority search directory.
-Allow Microphone permission for voice and Screen Recording permission for capture.
+Allow **Accessibility**, **Microphone**, and **Screen & System Audio Recording**. Ghostbar treats those three as required setup for voice, Hands, and screen highlights, and shows a live Required Permissions checklist on launch until all three are granted.
 Transcription fills the input box; press Enter to send it.
 
 Optional **system-wide dictation** and **voice-to-action** use the same local
@@ -313,7 +313,9 @@ control, updates the notch task list, or answers in the overlay. Both modes need
 Microphone access; inserting or reading another app's text needs Accessibility.
 They stay off until you enable them. **Hold Fn + Control** is the default
 push-to-talk trigger for Voice-to-Action: hold both keys for about 150 ms to
-talk, then release. A single Fn press stays with macOS, so it does not fight
+talk, then release. While you hold, a pill under the notch shows a pulsing red
+dot, **Listening…**, and live microphone waveform bars, then **Transcribing…**
+and **Working…** after you release. A single Fn press stays with macOS, so it does not fight
 the input-source or emoji picker. Settings can still choose single Fn,
 Control+Option+Command+V / D, or Off. Notch hover, the task list, and Hands
 mode are described in [docs/NotchUX.md](docs/NotchUX.md).
@@ -476,7 +478,8 @@ cleanup without requesting permissions. Voice dictation checks cover OpenSuite
 fallback/merge, local transcript cleanup, safe action routing, paste fallback,
 the default shortcuts, the Hold-Fn debounce/cancel/release state machine,
 Hands action parsing and coordinate mapping, Hands loop abort/step-cap safety,
-Fn+Control push-to-talk, and Reset Settings preserving provider credentials.
+Fn+Control push-to-talk, required permission readiness and Settings deep links,
+the recording HUD state machine, and Reset Settings preserving provider credentials.
 Checks use fixture files and captured requests, with no provider calls. Physical
 keyboard/Finder gestures and live provider acceptance are separate integration checks.
 Search fixtures cover URL/query decoding, page extraction, result deduplication,

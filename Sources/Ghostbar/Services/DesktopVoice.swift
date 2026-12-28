@@ -5,6 +5,7 @@ import AVFoundation
 final class DesktopVoice {
     private let recorder = AudioRecorder()
     private let notch = VoiceNotch()
+    private let recordingHUD = RecordingHUDPill()
     private let hotKey = VoiceHotKey()
     private let fnHold = FnHoldMonitor()
     private var settings = GhostbarVoiceSettings.defaults
@@ -33,6 +34,7 @@ final class DesktopVoice {
         hotKey.stop()
         fnHold.stop()
         notch.hide()
+        recordingHUD.hide()
     }
 
     func setSuspended(_ suspended: Bool) {
@@ -95,6 +97,7 @@ final class DesktopVoice {
             showError("Stop the chat recording before using system-wide voice.")
             return
         }
+        guard PermissionsGate.shared.ensureReady() else { return }
         requestMicThenRecord(mode)
     }
 
@@ -130,8 +133,11 @@ final class DesktopVoice {
         }
         recording = mode
         generation = UUID()
-        notch.show()
-        notch.update(.listening, answer: mode == .dictation ? "Speak to dictate into the focused app." : "Speak a command about the selection or screen.")
+        notch.hide()
+        recordingHUD.startListening()
+        recorder.onLevel = { [weak self] level in
+            self?.recordingHUD.setLevel(Double(level))
+        }
         recorder.start()
     }
 
@@ -139,7 +145,7 @@ final class DesktopVoice {
         guard let mode = recording else { return }
         recording = nil
         let token = generation
-        notch.update(.transcribing)
+        recordingHUD.beginTranscribing()
         recorder.onDone = { [weak self] url in
             DispatchQueue.main.async {
                 guard let self, self.generation == token else { return }
@@ -179,6 +185,7 @@ final class DesktopVoice {
     }
 
     private func runDictation(_ text: String, token: UUID) async {
+        recordingHUD.beginWorking()
         notch.update(.cleaning)
         let cleaned: String
         if settings.voiceAICleanup {
@@ -191,19 +198,20 @@ final class DesktopVoice {
             showError("Nothing remained after cleanup.")
             return
         }
-        notch.update(.inserting, answer: cleaned)
+        presentNotch(.inserting, answer: cleaned)
         let strategy = TextInjector.insert(cleaned)
         if strategy == .unavailable {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(cleaned, forType: .string)
-            notch.update(.done, answer: "Copied the cleaned text. Allow Accessibility to insert it automatically.\n\n\(cleaned)")
+            presentNotch(.done, answer: "Copied the cleaned text. Allow Accessibility to insert it automatically.\n\n\(cleaned)")
             return
         }
-        notch.update(.done, answer: cleaned)
+        presentNotch(.done, answer: cleaned)
         hideSoon(token)
     }
 
     private func runAction(_ text: String, token: UUID) async {
+        recordingHUD.beginWorking()
         let context = AccessibilityBridge.readFocusContext()
         let spoken = DictationCleanup.local(text)
         let plan = VoiceActionRouter.plan(utterance: spoken, selectedText: context.selectedText, appName: context.appName,
@@ -216,11 +224,11 @@ final class DesktopVoice {
             let value = context.selectedText.isEmpty ? spoken : context.selectedText
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(value, forType: .string)
-            notch.update(.done, answer: "Copied to the clipboard.")
+            presentNotch(.done, answer: "Copied to the clipboard.")
             hideSoon(token)
         case .openChat:
             openChat?()
-            notch.update(.done, answer: spoken)
+            presentNotch(.done, answer: spoken)
         case .insert:
             await runDictation(spoken, token: token)
         case .point:
@@ -229,7 +237,7 @@ final class DesktopVoice {
             runTaskAdd(spoken, token: token)
         case .taskShow:
             notchUX?.showTasks()
-            notch.update(.done, answer: "Opened the notch task list.")
+            presentNotch(.done, answer: "Opened the notch task list.")
             hideSoon(token)
         case .hands:
             await runHands(spoken, token: token)
@@ -239,11 +247,10 @@ final class DesktopVoice {
     }
 
     private func runHighlight(_ spoken: String, token: UUID) async {
-        let target = SpatialQuery.target(from: spoken) ?? spoken
-        notch.update(.acting, answer: "Looking for \(target)…")
+        recordingHUD.beginWorking()
         ScreenHighlightOverlay.shared.dismissHighlight()
-        guard ScreenRecordingAccess.requestIfNeeded() else {
-            showError(ScreenRecordingAccess.deniedMessage)
+        guard PermissionsGate.shared.ensureReady() else {
+            showError("Allow Accessibility, Microphone, and Screen Recording so Ghostbar can highlight on-screen controls.")
             return
         }
         let message: String
@@ -267,7 +274,7 @@ final class DesktopVoice {
             showError(message)
             return
         }
-        notch.update(.done, answer: message)
+        presentNotch(.done, answer: message)
         hideSoon(token)
     }
 
@@ -284,7 +291,7 @@ final class DesktopVoice {
             task = store.add(title)
             try? store.save()
         }
-        notch.update(.done, answer: "Added “\(task.title)” to your list.")
+        presentNotch(.done, answer: "Added “\(task.title)” to your list.")
         hideSoon(token)
     }
 
@@ -293,23 +300,23 @@ final class DesktopVoice {
             showError("Hands mode is off. Enable it in Settings to control apps on this Mac.")
             return
         }
-        guard ScreenRecordingAccess.requestIfNeeded() else {
-            showError(ScreenRecordingAccess.deniedMessage)
+        guard PermissionsGate.shared.ensureReady() else {
+            showError("Allow Accessibility, Microphone, and Screen Recording so Hands can control this Mac.")
             return
         }
-        notch.update(.acting, answer: "Hands is controlling the Mac…")
+        recordingHUD.hide()
         let result = await HandsModeRunner.shared.run(goal: spoken)
         guard generation == token, !Task.isCancelled else { return }
         if result == ScreenRecordingAccess.deniedMessage {
             showError(result)
             return
         }
-        notch.update(.done, answer: result)
+        presentNotch(.done, answer: result)
         hideSoon(token)
     }
 
     private func runModelAction(_ plan: VoiceActionPlan, spoken: String, context: FocusContext, token: UUID) async {
-        notch.update(.acting, answer: spoken)
+        recordingHUD.beginWorking()
         var image: ChatAttachment?
         if settings.voiceScreenContext, CGPreflightScreenCaptureAccess(), let png = captureScreenPNG() {
             image = ChatAttachment(id: UUID().uuidString, name: "Screen.png", size: png.count,
@@ -348,12 +355,12 @@ final class DesktopVoice {
             guard generation == token, !Task.isCancelled else { return }
             if plan.kind == .rewrite {
                 _ = AccessibilityBridge.replaceSelectedText(result)
-                notch.update(.done, answer: result)
+                presentNotch(.done, answer: result)
             } else if plan.kind == .draftReply {
                 if !context.focusedRole.isEmpty { _ = TextInjector.insert(result) }
-                notch.update(.done, answer: result)
+                presentNotch(.done, answer: result)
             } else {
-                notch.update(.done, answer: result)
+                presentNotch(.done, answer: result)
             }
         } catch {
             guard generation == token, !Task.isCancelled else { return }
@@ -374,18 +381,27 @@ final class DesktopVoice {
         fnKeyHeld = false
         HandsModeRunner.shared.cancel()
         notch.hide()
+        recordingHUD.hide()
         notchUX?.dismissPointer()
         ScreenHighlightOverlay.shared.dismissAll()
     }
 
     private func showError(_ message: String) {
+        recordingHUD.hide()
         notchUX?.dismissPointer()
         ScreenHighlightOverlay.shared.dismissAll()
         notch.show()
         notch.update(.error, answer: message)
     }
 
+    private func presentNotch(_ phase: VoiceNotch.Phase, answer: String? = nil) {
+        recordingHUD.hide()
+        notch.show()
+        notch.update(phase, answer: answer)
+    }
+
     private func hideSoon(_ token: UUID) {
+        recordingHUD.hide()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
             guard let self, self.generation == token else { return }
             self.notch.hide()

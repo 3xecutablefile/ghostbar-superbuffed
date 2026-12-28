@@ -20,6 +20,9 @@ final class HandsModeRunner {
     }
 
     func run(goal: String) async -> String {
+        guard PermissionsGate.shared.ensureReady() else {
+            return "Allow Accessibility, Microphone, and Screen Recording so Hands mode can control apps on this Mac."
+        }
         guard AccessibilityBridge.isTrusted else {
             AccessibilityBridge.requestTrust()
             return "Allow Accessibility so Hands mode can control apps on this Mac."
