@@ -5,15 +5,21 @@ import AVFoundation
 final class DesktopVoice {
     private let recorder = AudioRecorder()
     private let notch = VoiceNotch()
-    private let recordingHUD = RecordingHUDPill()
+    private let orb = OrbHUDPill()
+    private let talkBack = VoiceTalkBack()
+    private let wakeWord = WakeWordListener()
     private let hotKey = VoiceHotKey()
     private let fnHold = FnHoldMonitor()
     private var settings = GhostbarVoiceSettings.defaults
     private var recording: VoiceHotKey.Mode?
     private var fnHoldSession = false
     private var fnKeyHeld = false
+    private var wakeSession = false
+    private var endpointer = SilenceEndpointer()
     private var task: Task<Void, Never>?
     private var generation = UUID()
+    private var escapeLocal: Any?
+    private var escapeGlobal: Any?
     var chatIsRecording: () -> Bool = { false }
     var openChat: (() -> Void)?
     var notchUX: NotchUXController?
@@ -27,26 +33,44 @@ final class DesktopVoice {
         fnHold.onStop = { [weak self] in self?.fnHoldReleased() }
         fnHold.start()
         notch.onDismiss = { [weak self] in self?.cancel() }
+        talkBack.onStart = { [weak self] in self?.orb.beginSpeaking() }
+        talkBack.onFinish = { [weak self] in self?.speechDidFinish() }
+        wakeWord.onWake = { [weak self] command in self?.handleWake(command) }
+        HandsModeRunner.shared.onStatus = { [weak self] status in
+            self?.orb.beginWorking(status)
+        }
+        installEscapeMonitor()
+        refreshWakeWord()
     }
 
     func stop() {
         cancel()
         hotKey.stop()
         fnHold.stop()
+        wakeWord.stop()
+        talkBack.stop()
         notch.hide()
-        recordingHUD.hide()
+        orb.hide()
+        removeEscapeMonitor()
     }
 
     func setSuspended(_ suspended: Bool) {
         hotKey.isSuspended = suspended
         fnHold.isSuspended = suspended
-        if suspended { cancel() }
+        if suspended {
+            cancel()
+            wakeWord.stop()
+            orb.setIdleArmed(false)
+        } else {
+            refreshWakeWord()
+        }
     }
 
     func reload() {
         settings = OpenSuiteConfig.snapshot(from: .standard)
         hotKey.reload()
         fnHold.reload()
+        refreshWakeWord()
     }
 
     func beginDictation() {
@@ -82,6 +106,7 @@ final class DesktopVoice {
     }
 
     private func press(_ mode: VoiceHotKey.Mode) {
+        talkBack.stop()
         if !fnKeyHeld { fnHoldSession = false }
         settings = OpenSuiteConfig.snapshot(from: .standard)
         if mode == .dictation && !settings.dictationEnabled {
@@ -131,12 +156,18 @@ final class DesktopVoice {
             showError("Allow Accessibility so Ghostbar can read the focused field and insert text.")
             return
         }
+        wakeWord.stop()
         recording = mode
         generation = UUID()
+        endpointer.reset()
         notch.hide()
-        recordingHUD.startListening()
+        orb.startListening()
         recorder.onLevel = { [weak self] level in
-            self?.recordingHUD.setLevel(Double(level))
+            guard let self else { return }
+            self.orb.setLevel(Double(level))
+            if self.wakeSession, self.endpointer.observe(level: Double(level), at: Date().timeIntervalSinceReferenceDate) {
+                self.finishRecording()
+            }
         }
         recorder.start()
     }
@@ -144,8 +175,9 @@ final class DesktopVoice {
     private func finishRecording() {
         guard let mode = recording else { return }
         recording = nil
+        wakeSession = false
         let token = generation
-        recordingHUD.beginTranscribing()
+        orb.setTranscript("Transcribing…")
         recorder.onDone = { [weak self] url in
             DispatchQueue.main.async {
                 guard let self, self.generation == token else { return }
@@ -164,6 +196,7 @@ final class DesktopVoice {
                             self.showError("Whisper did not return any speech.")
                             return
                         }
+                        self.orb.setTranscript(text)
                         self.handleTranscript(text, mode: mode, token: token)
                     }
                 }
@@ -185,7 +218,7 @@ final class DesktopVoice {
     }
 
     private func runDictation(_ text: String, token: UUID) async {
-        recordingHUD.beginWorking()
+        orb.beginWorking("Cleaning up…")
         notch.update(.cleaning)
         let cleaned: String
         if settings.voiceAICleanup {
@@ -203,32 +236,33 @@ final class DesktopVoice {
         if strategy == .unavailable {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(cleaned, forType: .string)
-            presentNotch(.done, answer: "Copied the cleaned text. Allow Accessibility to insert it automatically.\n\n\(cleaned)")
+            completeTurn("Copied the cleaned text.", detail: "Copied the cleaned text. Allow Accessibility to insert it automatically.\n\n\(cleaned)", token: token)
             return
         }
-        presentNotch(.done, answer: cleaned)
-        hideSoon(token)
+        completeTurn("Inserted.", detail: cleaned, token: token)
     }
 
     private func runAction(_ text: String, token: UUID) async {
-        recordingHUD.beginWorking()
-        let context = AccessibilityBridge.readFocusContext()
         let spoken = DictationCleanup.local(text)
+        if case .listening = orb.phase {
+            orb.setTranscript(spoken)
+        }
+        orb.beginWorking("Working…")
+        let context = AccessibilityBridge.readFocusContext()
         let plan = VoiceActionRouter.plan(utterance: spoken, selectedText: context.selectedText, appName: context.appName,
                                           handsModeEnabled: settings.handsModeEnabled,
                                           fnHoldActionMode: settings.fnHoldMode == .action)
         switch plan.kind {
         case .refuse:
-            showError("That action is blocked. Ghostbar can rewrite, draft, answer, point, update tasks, copy, or open chat.")
+            showError("That action is blocked. Ghostbar can rewrite, draft, answer, point, update tasks, copy, prompt OpenCode, or open chat.")
         case .copy:
             let value = context.selectedText.isEmpty ? spoken : context.selectedText
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(value, forType: .string)
-            presentNotch(.done, answer: "Copied to the clipboard.")
-            hideSoon(token)
+            completeTurn("Copied to the clipboard.", token: token)
         case .openChat:
             openChat?()
-            presentNotch(.done, answer: spoken)
+            completeTurn("Opened chat.", detail: spoken, token: token)
         case .insert:
             await runDictation(spoken, token: token)
         case .point:
@@ -237,17 +271,19 @@ final class DesktopVoice {
             runTaskAdd(spoken, token: token)
         case .taskShow:
             notchUX?.showTasks()
-            presentNotch(.done, answer: "Opened the notch task list.")
-            hideSoon(token)
+            completeTurn("Opened the notch task list.", token: token)
         case .hands:
             await runHands(spoken, token: token)
+        case .openCode:
+            await runOpenCode(spoken, token: token)
         case .rewrite, .draftReply, .answer:
             await runModelAction(plan, spoken: spoken, context: context, token: token)
         }
     }
 
     private func runHighlight(_ spoken: String, token: UUID) async {
-        recordingHUD.beginWorking()
+        let target = SpatialQuery.target(from: spoken) ?? spoken
+        orb.beginWorking("Looking for \(target)…")
         ScreenHighlightOverlay.shared.dismissHighlight()
         guard PermissionsGate.shared.ensureReady() else {
             showError("Allow Accessibility, Microphone, and Screen Recording so Ghostbar can highlight on-screen controls.")
@@ -274,8 +310,7 @@ final class DesktopVoice {
             showError(message)
             return
         }
-        presentNotch(.done, answer: message)
-        hideSoon(token)
+        completeTurn(message, token: token)
     }
 
     private func runTaskAdd(_ spoken: String, token: UUID) {
@@ -291,8 +326,7 @@ final class DesktopVoice {
             task = store.add(title)
             try? store.save()
         }
-        presentNotch(.done, answer: "Added “\(task.title)” to your list.")
-        hideSoon(token)
+        completeTurn("Added “\(task.title)” to your list.", token: token)
     }
 
     private func runHands(_ spoken: String, token: UUID) async {
@@ -304,19 +338,33 @@ final class DesktopVoice {
             showError("Allow Accessibility, Microphone, and Screen Recording so Hands can control this Mac.")
             return
         }
-        recordingHUD.hide()
+        orb.beginWorking(handsStatusHint(spoken))
         let result = await HandsModeRunner.shared.run(goal: spoken)
         guard generation == token, !Task.isCancelled else { return }
         if result == ScreenRecordingAccess.deniedMessage {
             showError(result)
             return
         }
-        presentNotch(.done, answer: result)
-        hideSoon(token)
+        completeTurn(shortConfirmation(result), detail: result, token: token)
+    }
+
+    private func runOpenCode(_ spoken: String, token: UUID) async {
+        guard let intent = OpenCodePromptParser.parse(spoken) else {
+            showError("Say the OpenCode task, for example: prompt OpenCode to fix the tests.")
+            return
+        }
+        orb.beginWorking("Prompting OpenCode…")
+        let result = await OpenCodeTerminalLauncher.prompt(intent)
+        guard generation == token, !Task.isCancelled else { return }
+        if result.ok {
+            completeTurn("Prompted OpenCode.", token: token)
+        } else {
+            showError(result.message)
+        }
     }
 
     private func runModelAction(_ plan: VoiceActionPlan, spoken: String, context: FocusContext, token: UUID) async {
-        recordingHUD.beginWorking()
+        orb.beginWorking(plan.kind == .answer ? "Answering…" : "Working…")
         var image: ChatAttachment?
         if settings.voiceScreenContext, CGPreflightScreenCaptureAccess(), let png = captureScreenPNG() {
             image = ChatAttachment(id: UUID().uuidString, name: "Screen.png", size: png.count,
@@ -355,12 +403,12 @@ final class DesktopVoice {
             guard generation == token, !Task.isCancelled else { return }
             if plan.kind == .rewrite {
                 _ = AccessibilityBridge.replaceSelectedText(result)
-                presentNotch(.done, answer: result)
+                completeTurn(shortConfirmation(result), detail: result, token: token)
             } else if plan.kind == .draftReply {
                 if !context.focusedRole.isEmpty { _ = TextInjector.insert(result) }
-                presentNotch(.done, answer: result)
+                completeTurn(shortConfirmation(result), detail: result, token: token)
             } else {
-                presentNotch(.done, answer: result)
+                completeTurn(shortConfirmation(result), detail: result, token: token)
             }
         } catch {
             guard generation == token, !Task.isCancelled else { return }
@@ -368,43 +416,159 @@ final class DesktopVoice {
         }
     }
 
+    private func handleWake(_ command: String) {
+        talkBack.stop()
+        settings = OpenSuiteConfig.snapshot(from: .standard)
+        guard settings.wakeWordEnabled, settings.voiceActionEnabled else {
+            refreshWakeWord()
+            return
+        }
+        guard PermissionsGate.shared.ensureReady() else {
+            refreshWakeWord()
+            return
+        }
+        if recording != nil || HandsModeRunner.shared.isRunning {
+            cancel()
+        }
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            generation = UUID()
+            let token = generation
+            orb.startListening()
+            orb.setTranscript(trimmed)
+            handleTranscript(trimmed, mode: .action, token: token)
+            return
+        }
+        wakeSession = true
+        press(.action)
+        if recording == nil { wakeSession = false; refreshWakeWord() }
+    }
+
+    private func completeTurn(_ spoken: String, detail: String? = nil, token: UUID) {
+        let confirmation = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let detail, detail != confirmation, detail.count > 80 {
+            presentNotch(.done, answer: detail)
+        }
+        pendingDone = (confirmation.isEmpty ? "Done." : confirmation, token)
+        if settings.voiceTalkBackEnabled {
+            talkBack.speak(confirmation.isEmpty ? "Done." : confirmation)
+        } else {
+            orb.finish(confirmation.isEmpty ? "Done." : confirmation)
+            hideSoon(token)
+        }
+    }
+
+    private var pendingDone: (String, UUID)?
+
+    private func speechDidFinish() {
+        guard let pendingDone else { return }
+        self.pendingDone = nil
+        guard generation == pendingDone.1 else { return }
+        orb.finish(pendingDone.0)
+        hideSoon(pendingDone.1)
+    }
+
     private func cancel() {
         generation = UUID()
+        pendingDone = nil
         task?.cancel()
         task = nil
+        talkBack.stop()
         if recording != nil {
             recorder.onDone = nil
             recorder.stop()
             recording = nil
         }
+        wakeSession = false
         fnHoldSession = false
         fnKeyHeld = false
         HandsModeRunner.shared.cancel()
         notch.hide()
-        recordingHUD.hide()
+        orb.hide()
         notchUX?.dismissPointer()
         ScreenHighlightOverlay.shared.dismissAll()
+        refreshWakeWord()
     }
 
     private func showError(_ message: String) {
-        recordingHUD.hide()
+        pendingDone = nil
+        talkBack.stop()
         notchUX?.dismissPointer()
         ScreenHighlightOverlay.shared.dismissAll()
+        orb.finish(message)
         notch.show()
         notch.update(.error, answer: message)
+        refreshWakeWord()
     }
 
     private func presentNotch(_ phase: VoiceNotch.Phase, answer: String? = nil) {
-        recordingHUD.hide()
         notch.show()
         notch.update(phase, answer: answer)
     }
 
     private func hideSoon(_ token: UUID) {
-        recordingHUD.hide()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             guard let self, self.generation == token else { return }
             self.notch.hide()
+            self.orb.hide()
+            self.refreshWakeWord()
         }
+    }
+
+    private func refreshWakeWord() {
+        settings = OpenSuiteConfig.snapshot(from: .standard)
+        let armed = settings.wakeWordEnabled && settings.voiceActionEnabled
+            && recording == nil && !HandsModeRunner.shared.isRunning
+        orb.setIdleArmed(armed && WakeWordListener.microphoneAuthorized && WakeWordListener.speechAuthorized)
+        guard armed else {
+            wakeWord.stop()
+            return
+        }
+        guard WakeWordListener.microphoneAuthorized, WakeWordListener.speechAuthorized else {
+            wakeWord.stop()
+            return
+        }
+        wakeWord.start(phrase: settings.wakeWordPhrase)
+    }
+
+    private func installEscapeMonitor() {
+        removeEscapeMonitor()
+        escapeLocal = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 { self?.handleEscape() }
+            return event
+        }
+        escapeGlobal = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 { self?.handleEscape() }
+        }
+    }
+
+    private func removeEscapeMonitor() {
+        if let escapeLocal { NSEvent.removeMonitor(escapeLocal) }
+        if let escapeGlobal { NSEvent.removeMonitor(escapeGlobal) }
+        escapeLocal = nil
+        escapeGlobal = nil
+    }
+
+    private func handleEscape() {
+        if talkBack.isSpeaking || recording != nil || pendingDone != nil || orb.phase.isVisible {
+            cancel()
+        }
+    }
+
+    private func handsStatusHint(_ spoken: String) -> String {
+        let lowered = spoken.lowercased()
+        if lowered.contains("drag") { return "Dragging…" }
+        if lowered.contains("click") { return "Clicking…" }
+        if lowered.contains("open ") { return "Opening…" }
+        return "Working…"
+    }
+
+    private func shortConfirmation(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.count <= 80 { return trimmed }
+        if let first = trimmed.split(separator: ".").first, first.count <= 80 {
+            return String(first) + "."
+        }
+        return String(trimmed.prefix(77)) + "…"
     }
 }

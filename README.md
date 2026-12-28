@@ -313,12 +313,20 @@ control, updates the notch task list, or answers in the overlay. Both modes need
 Microphone access; inserting or reading another app's text needs Accessibility.
 They stay off until you enable them. **Hold Fn + Control** is the default
 push-to-talk trigger for Voice-to-Action: hold both keys for about 150 ms to
-talk, then release. While you hold, a pill under the notch shows a pulsing red
-dot, **Listening…**, and live microphone waveform bars, then **Transcribing…**
-and **Working…** after you release. A single Fn press stays with macOS, so it does not fight
-the input-source or emoji picker. Settings can still choose single Fn,
-Control+Option+Command+V / D, or Off. Notch hover, the task list, and Hands
-mode are described in [docs/NotchUX.md](docs/NotchUX.md).
+talk, then release. While you talk, a black Dynamic Island-style orb pill under
+the notch shows a breathing or waveform orb, **Listening…**, and the Whisper
+transcript as soon as it is ready. Tool use morphs the orb into two thin
+counter-rotating rings with live status such as **Opening Spotify…** or
+**Prompting OpenCode…**. Spoken replies pulse neural-synapse lines inside the
+orb, then a short confirmation fades out after about 2.5 seconds. A single Fn
+press stays with macOS, so it does not fight the input-source or emoji picker.
+Settings can still choose single Fn, Control+Option+Command+V / D, or Off.
+**Speak voice confirmations and answers** is on by default and uses the built-in
+macOS voice. Optional **Hands-free wake word** listens for **Hey Ghost**,
+**Ultron**, **Ghostbar**, or a custom phrase. Say **prompt OpenCode to …** or
+**ask OpenCode in \<folder\> to …** to open Terminal in that folder and send the
+task to OpenCode. Notch hover, the task list, and Hands mode are described in
+[docs/NotchUX.md](docs/NotchUX.md).
 
 | Action | Default Shortcut |
 |---|---|
@@ -479,7 +487,8 @@ fallback/merge, local transcript cleanup, safe action routing, paste fallback,
 the default shortcuts, the Hold-Fn debounce/cancel/release state machine,
 Hands action parsing and coordinate mapping, Hands loop abort/step-cap safety,
 Fn+Control push-to-talk, required permission readiness and Settings deep links,
-the recording HUD state machine, and Reset Settings preserving provider credentials.
+the recording HUD and orb HUD state machines, wake-word matching, OpenCode
+prompt parsing and shell escaping, and Reset Settings preserving provider credentials.
 Checks use fixture files and captured requests, with no provider calls. Physical
 keyboard/Finder gestures and live provider acceptance are separate integration checks.
 Search fixtures cover URL/query decoding, page extraction, result deduplication,

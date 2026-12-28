@@ -9,6 +9,7 @@ target="$(uname -m)-apple-macosx13.0"
 swiftc -target "$target" Sources/Ghostbar/Services/OVOSVoiceService.swift Checks/OVOSVoiceCheck.swift -o .build/checks/ovos-voice
 .build/checks/ovos-voice
 swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
+  Sources/Ghostbar/Services/WakeWordMatcher.swift Sources/Ghostbar/Services/OpenCodePromptIntent.swift \
   Sources/Ghostbar/Services/DictationCleanup.swift Sources/Ghostbar/Services/VoiceActionRouter.swift \
   Sources/Ghostbar/Services/SpatialQuery.swift Sources/Ghostbar/Services/TaskListStore.swift \
   Sources/Ghostbar/Services/HandsAllowlist.swift \
@@ -17,6 +18,7 @@ swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
   Checks/VoiceDictationCheck.swift -o .build/checks/voice-dictation
 .build/checks/voice-dictation
 swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
+  Sources/Ghostbar/Services/WakeWordMatcher.swift \
   Sources/Ghostbar/Config/FnHoldMachine.swift Sources/Ghostbar/Config/FnControlHoldMachine.swift \
   Sources/Ghostbar/Services/HandsAllowlist.swift Sources/Ghostbar/Services/PointerCoordinateMapper.swift \
   Sources/Ghostbar/Services/TaskListStore.swift Sources/Ghostbar/Services/SpatialQuery.swift \
@@ -26,13 +28,22 @@ swiftc -target "$target" Sources/Ghostbar/Config/RequiredPermissionsStatus.swift
   Sources/Ghostbar/Config/RecordingHUDMachine.swift Checks/PermissionsHUDCheck.swift \
   -o .build/checks/permissions-hud
 .build/checks/permissions-hud
+swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
+  Sources/Ghostbar/Services/WakeWordMatcher.swift Sources/Ghostbar/Config/OrbHUDMachine.swift \
+  Sources/Ghostbar/Services/OpenCodePromptIntent.swift Sources/Ghostbar/Services/VoiceActionRouter.swift \
+  Sources/Ghostbar/Services/SpatialQuery.swift Sources/Ghostbar/Services/TaskListStore.swift \
+  Sources/Ghostbar/Services/HandsAllowlist.swift \
+  Checks/OrbHUDCheck.swift -o .build/checks/orb-hud
+.build/checks/orb-hud
 swiftc -target "$target" Sources/Ghostbar/Services/DictationCleanup.swift \
+  Sources/Ghostbar/Services/OpenCodePromptIntent.swift \
   Sources/Ghostbar/Services/VoiceActionRouter.swift Sources/Ghostbar/Services/SpatialQuery.swift \
   Sources/Ghostbar/Services/TaskListStore.swift Sources/Ghostbar/Services/HandsAllowlist.swift \
   Sources/Ghostbar/Services/PointerCoordinateMapper.swift Sources/Ghostbar/Services/HighlightAction.swift \
   Checks/HighlightCheck.swift -o .build/checks/highlight
 .build/checks/highlight
 swiftc -target "$target" Sources/Ghostbar/Config/OpenSuiteConfig.swift \
+  Sources/Ghostbar/Services/WakeWordMatcher.swift Sources/Ghostbar/Services/OpenCodePromptIntent.swift \
   Sources/Ghostbar/Config/FnHoldMachine.swift Sources/Ghostbar/Config/FnControlHoldMachine.swift \
   Sources/Ghostbar/Config/SettingsReset.swift \
   Sources/Ghostbar/Services/HandsAllowlist.swift Sources/Ghostbar/Services/HandsAction.swift \

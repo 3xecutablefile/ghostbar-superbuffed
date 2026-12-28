@@ -88,6 +88,7 @@ with open(sys.argv[1], 'wb') as target:
         'LSUIElement': True,
         'NSHighResolutionCapable': True,
         'NSMicrophoneUsageDescription': 'Ghostbar uses the microphone for local Whisper transcription, including optional system-wide dictation.',
+        'NSSpeechRecognitionUsageDescription': 'Ghostbar uses on-device speech recognition for the optional hands-free wake word.',
         'NSScreenCaptureUsageDescription': 'Ghostbar captures screenshots you attach to messages and optional voice-to-action screen context.',
         'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True},
         'SUFeedURL': 'https://github.com/3xecutablefile/ghostbar-superbuffed/releases/latest/download/appcast.xml',

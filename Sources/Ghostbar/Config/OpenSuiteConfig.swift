@@ -18,6 +18,9 @@ struct GhostbarVoiceSettings: Equatable {
     var handsConfirmRisky = true
     var fnHoldMode = FnHoldMode.action
     var fnHoldTrigger = FnHoldTrigger.fnControl
+    var voiceTalkBackEnabled = true
+    var wakeWordEnabled = false
+    var wakeWordPhrase = WakeWordMatcher.defaultPhrase
 
     static let defaults = GhostbarVoiceSettings()
 }
@@ -101,6 +104,18 @@ enum OpenSuiteConfig {
             settings.fnHoldTrigger = .off
         }
 
+        if let value = defaults["voiceTalkBackEnabled"] as? Bool { settings.voiceTalkBackEnabled = value }
+        else if let value = bool(ghostbar?["voiceTalkBackEnabled"]) { settings.voiceTalkBackEnabled = value }
+
+        if let value = defaults["wakeWordEnabled"] as? Bool { settings.wakeWordEnabled = value }
+        else if let value = bool(ghostbar?["wakeWordEnabled"]) { settings.wakeWordEnabled = value }
+
+        if let raw = defaults["wakeWordPhrase"] as? String, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            settings.wakeWordPhrase = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if let raw = string(ghostbar?["wakeWordPhrase"]), !raw.isEmpty {
+            settings.wakeWordPhrase = raw
+        }
+
         return settings
     }
 
@@ -114,6 +129,9 @@ enum OpenSuiteConfig {
         if let mode = defaults.string(forKey: "dictationMode") { stored["dictationMode"] = mode }
         if let mode = defaults.string(forKey: "fnHoldMode") { stored["fnHoldMode"] = mode }
         if let trigger = defaults.string(forKey: "fnHoldTrigger") { stored["fnHoldTrigger"] = trigger }
+        if defaults.object(forKey: "voiceTalkBackEnabled") != nil { stored["voiceTalkBackEnabled"] = defaults.bool(forKey: "voiceTalkBackEnabled") }
+        if defaults.object(forKey: "wakeWordEnabled") != nil { stored["wakeWordEnabled"] = defaults.bool(forKey: "wakeWordEnabled") }
+        if let phrase = defaults.string(forKey: "wakeWordPhrase") { stored["wakeWordPhrase"] = phrase }
         return resolve(defaults: stored, suite: load(from: suiteURL))
     }
 
@@ -141,6 +159,9 @@ enum OpenSuiteConfig {
         ghostbar["handsConfirmRisky"] = settings.handsConfirmRisky
         ghostbar["fnHoldMode"] = settings.fnHoldMode.rawValue
         ghostbar["fnHoldTrigger"] = settings.fnHoldTrigger.rawValue
+        ghostbar["voiceTalkBackEnabled"] = settings.voiceTalkBackEnabled
+        ghostbar["wakeWordEnabled"] = settings.wakeWordEnabled
+        ghostbar["wakeWordPhrase"] = settings.wakeWordPhrase
         root["ghostbar"] = ghostbar
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])

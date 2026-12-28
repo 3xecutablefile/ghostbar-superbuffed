@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 
 class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem?
@@ -891,6 +892,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fnHoldModePopup.isEnabled = voiceSettings.fnHoldTrigger.usesHoldMonitor
         let fnHoldModeRow = formRow("Hold action", controls: [fnHoldModePopup])
         let fnHoldHint = helpText("Default is Hold Fn + Control so a single Fn press still opens the macOS input-source or emoji picker. Hold for about 150 ms to talk, then release. Another non-modifier key during the hold cancels it. Single Fn, Control+Option+Command+V, Control+Option+Command+D, or Off remain available.")
+        let talkBackToggle = NSButton(checkboxWithTitle: "Speak voice confirmations and answers", target: nil, action: nil)
+        talkBackToggle.state = voiceSettings.voiceTalkBackEnabled ? .on : .off
+        let wakeWordToggle = NSButton(checkboxWithTitle: "Hands-free wake word", target: nil, action: nil)
+        wakeWordToggle.state = voiceSettings.wakeWordEnabled ? .on : .off
+        let wakePhraseField = NSTextField(string: voiceSettings.wakeWordPhrase)
+        wakePhraseField.placeholderString = WakeWordMatcher.defaultPhrase
+        wakePhraseField.setAccessibilityLabel("Wake phrase")
+        let wakePhraseRow = formRow("Wake phrase", controls: [wakePhraseField])
+        let wakeHint = helpText("Hold Fn + Control stays the default push-to-talk trigger. Optional hands-free mode listens on this Mac for Hey Ghost, Ultron, Ghostbar, or your custom phrase, then captures the command after about 1.3 seconds of silence. Speech Recognition permission is requested only when you turn wake word on. Talk-back uses the built-in macOS voice and needs no API key.")
         class FnHoldTriggerHandler: NSObject {
             weak var popup: NSPopUpButton?
             @objc func changed(_ sender: NSPopUpButton) {
@@ -902,7 +912,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fnHoldTriggerPopup.target = fnHoldTriggerHandler
         fnHoldTriggerPopup.action = #selector(FnHoldTriggerHandler.changed(_:))
         objc_setAssociatedObject(stack, "fnHoldTriggerHandler", fnHoldTriggerHandler, .OBJC_ASSOCIATION_RETAIN)
-        let voiceHint = helpText("Dictation inserts cleaned speech into the focused field. Voice-to-action reads the selection and optional screen, then rewrites, drafts, points at UI, updates the task list, runs Hands, or answers in the overlay. Hold Fn + Control after a short press to talk, then release to run the selected action. Control+Option+Command+D and Control+Option+Command+V stay available. Both stay off until enabled. Optional OpenSuite settings live in ~/.config/opensuite/config.json.")
+        let voiceHint = helpText("Dictation inserts cleaned speech into the focused field. Voice-to-action reads the selection and optional screen, then rewrites, drafts, points at UI, updates the task list, runs Hands, prompts OpenCode, or answers in the overlay. Hold Fn + Control after a short press to talk, then release to run the selected action. Control+Option+Command+D and Control+Option+Command+V stay available. Both stay off until enabled. Optional OpenSuite settings live in ~/.config/opensuite/config.json.")
         objc_setAssociatedObject(stack, "dictationRecorder", dictationRecorder, .OBJC_ASSOCIATION_RETAIN)
         objc_setAssociatedObject(stack, "actionRecorder", actionRecorder, .OBJC_ASSOCIATION_RETAIN)
 
@@ -1021,7 +1031,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for view in [shortcutRow, shortcutHint, captureRow, captureHint, toggleRow, toggleHint] { addFormView(view) }
         for row in [shortcutRow, captureRow, toggleRow] { stack.setCustomSpacing(4, after: row) }
         addSection("Voice")
-        for view in [dictationToggle, dictationModeRow, dictationShortcutRow, aiCleanupToggle, actionToggle, screenToggle, actionShortcutRow, fnHoldTriggerRow, fnHoldModeRow, fnHoldHint, voiceHint] {
+        for view in [dictationToggle, dictationModeRow, dictationShortcutRow, aiCleanupToggle, actionToggle, screenToggle, actionShortcutRow, fnHoldTriggerRow, fnHoldModeRow, fnHoldHint, talkBackToggle, wakeWordToggle, wakePhraseRow, wakeHint, voiceHint] {
             addFormView(view)
         }
         addSection("Notch")
@@ -1100,6 +1110,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 voice.fnHoldMode = voice.fnHoldTrigger.usesHoldMonitor
                     ? (fnHoldModePopup.indexOfSelectedItem == 1 ? .dictation : .action)
                     : .off
+                voice.voiceTalkBackEnabled = talkBackToggle.state == .on
+                voice.wakeWordEnabled = wakeWordToggle.state == .on
+                let typedPhrase = wakePhraseField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                voice.wakeWordPhrase = typedPhrase.isEmpty ? WakeWordMatcher.defaultPhrase : typedPhrase
                 UserDefaults.standard.set(voice.dictationEnabled, forKey: "dictationEnabled")
                 UserDefaults.standard.set(voice.dictationMode.rawValue, forKey: "dictationMode")
                 UserDefaults.standard.set(voice.voiceAICleanup, forKey: "voiceAICleanup")
@@ -1111,7 +1125,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 UserDefaults.standard.set(voice.handsConfirmRisky, forKey: "handsConfirmRisky")
                 UserDefaults.standard.set(voice.fnHoldMode.rawValue, forKey: "fnHoldMode")
                 UserDefaults.standard.set(voice.fnHoldTrigger.rawValue, forKey: "fnHoldTrigger")
+                UserDefaults.standard.set(voice.voiceTalkBackEnabled, forKey: "voiceTalkBackEnabled")
+                UserDefaults.standard.set(voice.wakeWordEnabled, forKey: "wakeWordEnabled")
+                UserDefaults.standard.set(voice.wakeWordPhrase, forKey: "wakeWordPhrase")
                 try? OpenSuiteConfig.writeGhostbar(voice)
+                if voice.wakeWordEnabled {
+                    WakeWordListener.requestSpeechAccess { _ in }
+                    if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                        AVCaptureDevice.requestAccess(for: .audio) { _ in }
+                    }
+                }
                 if voice.dictationEnabled || voice.voiceActionEnabled || voice.handsModeEnabled || voice.fnHoldTrigger.usesHoldMonitor, !AccessibilityBridge.isTrusted {
                     AccessibilityBridge.requestTrust()
                 }

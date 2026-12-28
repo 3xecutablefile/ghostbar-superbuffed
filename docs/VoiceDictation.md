@@ -23,6 +23,7 @@ Enable **cursor-context voice-to-action**. Hold or press **Control+Option+Comman
 - copies the selection or opens chat
 - refuses destructive or outbound send commands
 - runs Hands mode GUI actions when that Settings toggle is on
+- prompts OpenCode in a new Terminal window (`prompt OpenCode to …`, `ask OpenCode in <folder> to …`, or the spoken alias `prompt Claude …`)
 
 OpenCode requests keep the existing deny-all tool rule. Screen capture runs only when Screen Recording is already allowed and **Include screen context** is on.
 
@@ -33,6 +34,18 @@ OpenCode requests keep the existing deny-all tool rule. Screen capture runs only
 Ghostbar waits about 150 ms after Fn + Control go down so a quick tap does not start recording. If any other non-modifier key is pressed during that debounce, the pending hold is cancelled. Single Fn is ignored while Fn + Control is the active trigger. Release either key to stop recording and run the configured action.
 
 `⌃⌥⌘D` and `⌃⌥⌘V` keep working alongside the hold trigger. The mode is stored as `fnHoldMode` and `fnHoldTrigger` in `com.local.ghostbar` preferences and in `~/.config/opensuite/config.json` under `ghostbar`.
+
+## Orb HUD, talk-back, and wake word
+
+Voice turns use a click-through black capsule under the notch. Idle wake-word arming shows a soft breathing orb. Listening shows a live waveform and the transcript preview. Working shows two counter-rotating rings and the current action. Speaking pulses synapse lines while Ghostbar talks. Done shows a short confirmation, then fades after about 2.5 seconds.
+
+**Speak voice confirmations and answers** (`voiceTalkBackEnabled`, default on) uses `AVSpeechSynthesizer`. Starting a new Hold Fn + Control command, saying the wake word, or pressing Escape stops any current speech immediately.
+
+**Hands-free wake word** (`wakeWordEnabled`, default off) is optional. The default phrase is **Hey Ghost**; **Ultron** and **Ghostbar** also wake Ghostbar. After the wake word, Ghostbar captures the command until about 1.3 seconds of silence, then runs the same voice-to-action pipeline. If Microphone or Speech Recognition permission is missing, wake word stays idle and does not crash. Turning wake word off releases the microphone.
+
+## OpenCode terminal prompts
+
+Say **prompt OpenCode to fix the tests**, **ask OpenCode in test1 to fix the tests**, or **prompt Claude to make an ad in folder test1**. Ghostbar resolves the folder under `~/`, Desktop, Documents, Projects, Developer, or an exact path, opens Terminal in that folder, launches `opencode`, and sends the prompt. Folder and executable paths are shell-quoted; the spoken task is pasted rather than interpolated into the shell command.
 
 ## OpenSuite
 

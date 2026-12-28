@@ -36,7 +36,7 @@ Normalized click coordinates use a top-left origin and are mapped onto Quartz / 
 
 A stealth status pill near the notch shows the current step, for example `Clicking Search… (step 2/15)`, with a **Stop** button. Escape or a manual mouse move aborts immediately. **Settings → Notch → Confirm before risky actions** asks before deletes, sends, and submits. Ordinary clicks, app launches, navigation, and typing run without a prompt on every step. Shell commands stay blocked. Accessibility, Microphone, and Screen & System Audio Recording permissions are required.
 
-Hold **Fn + Control** shows a click-through recording pill just below the notch: a pulsing red dot, **Listening…**, and waveform bars driven by live microphone level. Releasing the keys changes the pill to **Transcribing…**, then **Working…**, or the Hands step pill while Hands is running.
+Hold **Fn + Control** shows a click-through black orb pill just below the notch. Listening uses a live waveform and transcript preview. Working morphs the orb into two counter-rotating rings with live Hands or OpenCode status. Speaking pulses synapse lines while talk-back plays, then a short confirmation fades out. The Hands step pill with **Stop** remains available while Hands is running.
 
 ## Settings and OpenSuite
 
