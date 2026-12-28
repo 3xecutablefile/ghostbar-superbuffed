@@ -108,9 +108,9 @@ final class HandsModeRunner {
                 break
             }
             if confirmRisky && action.isRisky {
-                let confirm = "Confirm \(action.statusLabel)… (step \(step)/\(HandsLoop.maxSteps))"
-                pill.update(confirm)
-                onStatus?(confirm)
+                let confirmStatus = "Confirm \(action.statusLabel)… (step \(step)/\(HandsLoop.maxSteps))"
+                pill.update(confirmStatus)
+                onStatus?(confirmStatus)
                 if !confirm(action) {
                     loop.stopByUser()
                     lastSummary = "Cancelled."
