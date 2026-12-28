@@ -26,7 +26,7 @@ final class OrbHUDPill {
 
     func setLevel(_ level: Double) {
         machine.updateLevel(level)
-        content?.apply(machine.phase)
+        content?.apply(machine.phase, idleArmed: idleArmed)
     }
 
     func setTranscript(_ transcript: String) {
