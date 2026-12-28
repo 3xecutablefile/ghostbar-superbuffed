@@ -49,8 +49,6 @@ enum SettingsReset {
         store.set(defaults.fnHoldMode.rawValue, forKey: "fnHoldMode")
         store.set(defaults.fnHoldTrigger.rawValue, forKey: "fnHoldTrigger")
         store.set(defaults.voiceTalkBackEnabled, forKey: "voiceTalkBackEnabled")
-        store.set(defaults.wakeWordEnabled, forKey: "wakeWordEnabled")
-        store.set(defaults.wakeWordPhrase, forKey: "wakeWordPhrase")
         store.set(true, forKey: "alwaysOnTop")
         store.set(1.0, forKey: "uiTextScale")
         store.set("system", forKey: "uiAppearance")

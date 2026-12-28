@@ -225,15 +225,15 @@ private final class OrbHUDView: NSView {
         capsule.masksToBounds = false
         root.addSublayer(capsule)
 
-        glow.backgroundColor = NSColor(calibratedRed: 0.35, green: 0.85, blue: 1.0, alpha: 0.28).cgColor
-        glow.shadowColor = NSColor.cyan.cgColor
+        glow.backgroundColor = NSColor(calibratedRed: 1.0, green: 0.28, blue: 0.28, alpha: 0.32).cgColor
+        glow.shadowColor = NSColor.systemRed.cgColor
         glow.shadowRadius = 10
         glow.shadowOpacity = 0.9
         glow.shadowOffset = .zero
         root.addSublayer(glow)
 
-        orb.backgroundColor = NSColor(calibratedRed: 0.18, green: 0.72, blue: 0.95, alpha: 1).cgColor
-        orb.shadowColor = NSColor.cyan.cgColor
+        orb.backgroundColor = NSColor(calibratedRed: 0.92, green: 0.18, blue: 0.22, alpha: 1).cgColor
+        orb.shadowColor = NSColor.systemRed.cgColor
         orb.shadowRadius = 8
         orb.shadowOpacity = 0.85
         orb.shadowOffset = .zero
@@ -302,10 +302,10 @@ private final class OrbHUDView: NSView {
         tick += reduceMotion ? 0 : 0.16
         if tick > .pi * 2 { tick -= .pi * 2 }
 
-        if phase.showsBreathing || phase == .done(message: phase.label) {
-            let scale = reduceMotion ? 1 : (0.92 + 0.08 * abs(sin(tick)))
+        if phase.showsBreathing || phase.showsWaveform || phase == .done(message: phase.label) {
+            let scale = reduceMotion ? 1 : (0.90 + 0.12 * abs(sin(tick)))
             orb.transform = CATransform3DMakeScale(scale, scale, 1)
-            glow.opacity = Float(0.45 + 0.35 * abs(sin(tick * 0.8)))
+            glow.opacity = Float(0.45 + 0.40 * abs(sin(tick * 0.8)))
         } else {
             orb.transform = CATransform3DIdentity
             glow.opacity = 0.8

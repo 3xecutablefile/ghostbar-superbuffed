@@ -15,14 +15,63 @@ struct HighlightAction: Equatable {
     var message: String
 }
 
+enum HighlightSpeech {
+    static func pointer(label: String, modelMessage: String) -> String {
+        let trimmed = modelMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return "Right here." }
+        return "Right here — click \(name)"
+    }
+}
+
 enum HighlightActionParser {
     static func parse(_ raw: String) -> HighlightAction? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}"), start < end else { return nil }
-        let slice = String(trimmed[start...end])
-        guard let data = slice.data(using: .utf8),
+        guard let slice = extractJSONObject(raw),
+              let data = slice.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return parse(json)
+    }
+
+    static func extractJSONObject(_ raw: String) -> String? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let fence = text.range(of: "```") {
+            let after = text[fence.upperBound...]
+            if let newline = after.firstIndex(of: "\n") {
+                let body = after[after.index(after: newline)...]
+                if let close = body.range(of: "```") {
+                    text = String(body[..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+        }
+        guard let start = text.firstIndex(of: "{") else { return nil }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var index = start
+        while index < text.endIndex {
+            let character = text[index]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == "\"" {
+                    inString = false
+                }
+            } else if character == "\"" {
+                inString = true
+            } else if character == "{" {
+                depth += 1
+            } else if character == "}" {
+                depth -= 1
+                if depth == 0 {
+                    return String(text[start...index])
+                }
+            }
+            index = text.index(after: index)
+        }
+        return nil
     }
 
     static func parse(_ json: [String: Any]) -> HighlightAction? {
@@ -45,9 +94,15 @@ enum HighlightActionParser {
         } else if let rect = rect(from: json) {
             action.rect = rect
         } else if let x = double(json["x"]), let y = double(json["y"]) {
-            let width = double(json["width"]) ?? double(json["w"]) ?? 48
-            let height = double(json["height"]) ?? double(json["h"]) ?? 28
-            action.rect = RectD(x: x, y: y, width: width, height: height)
+            let explicitWidth = double(json["width"]) ?? double(json["w"])
+            let explicitHeight = double(json["height"]) ?? double(json["h"])
+            let width = explicitWidth ?? 72
+            let height = explicitHeight ?? 40
+            if explicitWidth == nil && explicitHeight == nil {
+                action.rect = RectD(x: x - width / 2, y: y - height / 2, width: width, height: height)
+            } else {
+                action.rect = RectD(x: x, y: y, width: width, height: height)
+            }
             if action.normalized == false {
                 action.normalized = bool(json["normalized"]) ?? (x >= 0 && x <= 1 && y >= 0 && y <= 1 && width <= 1 && height <= 1)
             }

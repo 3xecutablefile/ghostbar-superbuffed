@@ -77,8 +77,8 @@ struct VoiceDictationCheck {
                 "Hold Fn + Control is written to OpenSuite")
         require(OpenSuiteConfig.bool((written["ghostbar"] as? [String: Any])?["voiceTalkBackEnabled"]) == true,
                 "Talk-back is written to OpenSuite")
-        require((written["ghostbar"] as? [String: Any])?["wakeWordPhrase"] as? String == "Hey Ghost",
-                "The default wake phrase is written to OpenSuite")
+        require((written["ghostbar"] as? [String: Any])?["wakeWordEnabled"] == nil,
+                "Wake-word settings are not written to OpenSuite")
         try? FileManager.default.removeItem(at: dir)
     }
 
@@ -142,7 +142,9 @@ struct VoiceDictationCheck {
         require(VoiceActionRouter.plan(utterance: "prompt opencode to fix tests", selectedText: "", appName: "Finder").kind == .openCode,
                 "OpenCode prompts take the first-class voice action")
         require(GhostbarVoiceSettings.defaults.voiceTalkBackEnabled, "Voice talk-back is on by default")
-        require(!GhostbarVoiceSettings.defaults.wakeWordEnabled, "Wake word stays off until enabled")
+        require(GhostbarVoiceSettings.defaults.fnHoldTrigger == .fnControl, "Fn + Control remains the Ultron trigger")
+        require(VoiceActionRouter.plan(utterance: "how do I find the settings button", selectedText: "", appName: "Finder").kind == .point,
+                "How-do-I-find UI questions take the Nūs highlight path")
     }
 
     static func checkInjection() {

@@ -104,11 +104,16 @@ struct OpenCodeCheck {
         require((handsPayload["files"] as! [[String: Any]]).count == 1, "Structured Hands requests still attach the screenshot")
         let highlightMessages = [
             AttachmentMessage(role: "system", content: "Locate the on-screen control the user asked about. Return only JSON.", attachments: []),
-            AttachmentMessage(role: "user", content: "User request:\nwhere is the button", attachments: [image.id])
+            AttachmentMessage(role: "user", content: "User request:\nwhere is the button to open the grok bot\n\nAccessibility tree (index, role, title, AX frame x,y,width,height):\n[2] AXButton \"Open Grok Bot\" ax(200,40,80,24)", attachments: [image.id])
         ]
-        let highlightPrompt = try OpenCodePayload.build(messages: highlightMessages, store: [image.id: image], structured: true)["text"] as! String
+        let highlightPayload = try OpenCodePayload.build(messages: highlightMessages, store: [image.id: image], structured: true)
+        let highlightPrompt = highlightPayload["text"] as! String
         require(!highlightPrompt.contains("You are the assistant in Ghostbar, a chat application") && highlightPrompt.contains("Return only JSON"),
                 "Structured Highlight requests skip the chat-assistant wrapper")
+        require(highlightPrompt.contains("where is the button to open the grok bot") && highlightPrompt.contains("ax(200,40,80,24)"),
+                "Structured Highlight requests keep the raw query and AX bounding rects")
+        require((highlightPayload["files"] as! [[String: Any]]).count == 1,
+                "Structured Highlight requests attach the live PNG screenshot")
         require(files.count == 2 && (files[0]["uri"] as! String).hasPrefix("data:image/png;base64,") && (files[1]["uri"] as! String).hasPrefix("data:application/pdf;base64,"), "Images/PDFs must be native byte attachments")
         require((files[0]["name"] as! String).contains("Message 2"), "Historic image was not associated with its original message")
         fails { _ = try OpenCodePayload.build(messages: messages, store: [:]) }

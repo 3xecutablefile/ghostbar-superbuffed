@@ -13,7 +13,7 @@ Turn the line off in **Settings → Notch**. The overlay follows Reduce Motion.
 
 ## Where's X?
 
-With voice-to-action enabled, ask a spatial question such as **Where's unmute?**, **Where is the button to open the Grok Bot?**, **Show me the export button**, or **Point to the export button**. The same questions typed in chat also take this path. Ghostbar captures the Accessibility tree with element frames and a screenshot, then asks the selected model for a structured `highlight` action. It prefers the exact Accessibility frame when the model returns an element index, and otherwise maps screen or screenshot coordinates onto AppKit points.
+With voice-to-action enabled, ask a spatial question such as **Where's unmute?**, **Where is the button to open the Grok Bot?**, **Show me where settings is**, **Point to the submit button**, **Highlight the search bar**, or **How do I find …**. The same questions typed in chat also take this path. Ghostbar captures the Accessibility tree with element frames and a screenshot, then asks the selected model for a structured `highlight` action. It prefers the exact Accessibility frame when the model returns an element index, and otherwise maps screen or screenshot coordinates onto AppKit points. Point-only `x, y` values expand to a 72×40 box around that center.
 
 Ghostbar draws a cyan highlight box around the control, a pulsing ring, and a labeled arrow. The overlay is click-through, dismisses on Escape, and fades out after about 7 seconds. Mapping converts Accessibility top-left coordinates and screenshot pixels onto AppKit screen points, including Retina and secondary displays.
 
@@ -36,7 +36,7 @@ Normalized click coordinates use a top-left origin and are mapped onto Quartz / 
 
 A stealth status pill near the notch shows the current step, for example `Clicking Search… (step 2/15)`, with a **Stop** button. Escape or a manual mouse move aborts immediately. **Settings → Notch → Confirm before risky actions** asks before deletes, sends, and submits. Ordinary clicks, app launches, navigation, and typing run without a prompt on every step. Shell commands stay blocked. Accessibility, Microphone, and Screen & System Audio Recording permissions are required.
 
-Hold **Fn + Control** shows a click-through black orb pill just below the notch. Listening uses a live waveform and transcript preview. Working morphs the orb into two counter-rotating rings with live Hands or OpenCode status. Speaking pulses synapse lines while talk-back plays, then a short confirmation fades out. The Hands step pill with **Stop** remains available while Hands is running.
+Hold **Fn + Control** shows a click-through black orb pill just below the notch. Listening uses a pulsing red orb, live waveform, and transcript preview. Working morphs the orb into two counter-rotating rings with live Hands, Nūs, or OpenCode status such as **Finding on screen…**. Speaking pulses synapse lines while talk-back plays, then a short confirmation fades out. The Hands step pill with **Stop** remains available while Hands is running.
 
 ## Settings and OpenSuite
 

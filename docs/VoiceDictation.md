@@ -35,13 +35,13 @@ Ghostbar waits about 150 ms after Fn + Control go down so a quick tap does not s
 
 `⌃⌥⌘D` and `⌃⌥⌘V` keep working alongside the hold trigger. The mode is stored as `fnHoldMode` and `fnHoldTrigger` in `com.local.ghostbar` preferences and in `~/.config/opensuite/config.json` under `ghostbar`.
 
-## Orb HUD, talk-back, and wake word
+## Orb HUD and talk-back
 
-Voice turns use a click-through black capsule under the notch. Idle wake-word arming shows a soft breathing orb. Listening shows a live waveform and the transcript preview. Working shows two counter-rotating rings and the current action. Speaking pulses synapse lines while Ghostbar talks. Done shows a short confirmation, then fades after about 2.5 seconds.
+Hold **Fn + Control** is the Ultron trigger. Ghostbar does not listen continuously in the background. Holding the keys pops up a click-through black capsule with a pulsing red glowing orb and live mic waveform. Releasing transcribes with Whisper, shows the transcript in the pill, then morphs the orb into two counter-rotating rings with live status such as **Finding on screen…**, **Opening Spotify…**, or **Prompting OpenCode…**. Speaking pulses synapse lines while Ghostbar talks. Done shows a short confirmation, then fades after about 2.5 seconds.
 
-**Speak voice confirmations and answers** (`voiceTalkBackEnabled`, default on) uses `AVSpeechSynthesizer`. Starting a new Hold Fn + Control command, saying the wake word, or pressing Escape stops any current speech immediately.
+**Speak voice confirmations and answers** (`voiceTalkBackEnabled`, default on) uses `AVSpeechSynthesizer`. Starting a new Hold Fn + Control command or pressing Escape stops any current speech immediately.
 
-**Hands-free wake word** (`wakeWordEnabled`, default off) is optional. The default phrase is **Hey Ghost**; **Ultron** and **Ghostbar** also wake Ghostbar. After the wake word, Ghostbar captures the command until about 1.3 seconds of silence, then runs the same voice-to-action pipeline. If Microphone or Speech Recognition permission is missing, wake word stays idle and does not crash. Turning wake word off releases the microphone.
+Nūs visual queries such as **where is the button to open the grok bot**, **show me where settings is**, **point to the submit button**, **highlight the search bar**, and **how do I find …** take the highlight path. Ghostbar shows **Finding on screen…**, draws the cyan highlight, and speaks a short pointer such as **Right here — click Open Grok Bot**. If Screen Recording is missing, the Required Permissions checklist opens.
 
 ## OpenCode terminal prompts
 

@@ -17,7 +17,15 @@ enum SpatialQuery {
             return target(from: utterance) != nil && looksLikeUITarget(lowered)
         }
         if lowered.hasPrefix("locate ") || lowered.hasPrefix("find the ") || lowered.hasPrefix("find ") {
-            return looksLikeUITarget(lowered)
+            return looksLikeUITarget(lowered) || target(from: utterance) != nil
+        }
+        if lowered.hasPrefix("how do i find ") || lowered.hasPrefix("how can i find ")
+            || lowered.hasPrefix("where can i find ") || lowered.hasPrefix("where do i find ")
+            || lowered.hasPrefix("how do i get to ") {
+            return target(from: utterance) != nil
+        }
+        if lowered.contains("show me where") || lowered.hasPrefix("show me where ") {
+            return target(from: utterance) != nil
         }
         return false
     }
@@ -31,7 +39,11 @@ enum SpatialQuery {
             "highlight the ", "highlight ",
             "point to the ", "point to ", "point at the ", "point at ",
             "where's the ", "where's ", "where is the ", "where is ", "where are the ", "where are ",
-            "locate the ", "locate ", "find the ", "find "
+            "locate the ", "locate ", "find the ", "find ",
+            "how do i find the ", "how do i find ", "how can i find the ", "how can i find ",
+            "where can i find the ", "where can i find ", "where do i find the ", "where do i find ",
+            "how do i get to the ", "how do i get to ",
+            "show me where the ", "show me where "
         ]
         if let range = firstPrefixRange(in: lowered, prefixes: prefixes) {
             text = String(text[range.upperBound...])
@@ -68,7 +80,7 @@ enum SpatialQuery {
         if conversational.contains(where: { lowered.contains($0) }) { return false }
         let uiHints = ["button", "unmute", "mute", "export", "save", "menu", "icon", "tab",
                        "checkbox", "toggle", "field", "search", "close", "share", "record",
-                       "grok", "bot"]
+                       "grok", "bot", "settings", "submit", "bar"]
         if uiHints.contains(where: { lowered.contains($0) }) { return true }
         // Short "where's X" questions about a named control.
         if let target = target(from: lowered), target.split(separator: " ").count <= 4 { return true }

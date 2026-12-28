@@ -98,30 +98,3 @@ struct OrbHUDMachine: Equatable {
         min(1, max(0, level))
     }
 }
-
-struct SilenceEndpointer: Equatable {
-    var silenceSeconds: TimeInterval = 1.3
-    var speechThreshold: Double = 0.08
-    var maxSeconds: TimeInterval = 12
-    private(set) var heardSpeech = false
-    private var startedAt: TimeInterval?
-    private var lastVoiceAt: TimeInterval?
-
-    mutating func reset() {
-        heardSpeech = false
-        startedAt = nil
-        lastVoiceAt = nil
-    }
-
-    mutating func observe(level: Double, at now: TimeInterval) -> Bool {
-        if startedAt == nil { startedAt = now }
-        if let startedAt, now - startedAt >= maxSeconds { return true }
-        if level >= speechThreshold {
-            heardSpeech = true
-            lastVoiceAt = now
-            return false
-        }
-        guard heardSpeech, let lastVoiceAt else { return false }
-        return now - lastVoiceAt >= silenceSeconds
-    }
-}

@@ -8,11 +8,10 @@ struct OrbHUDCheck {
 
     static func main() {
         checkOrbStateMachine()
-        checkSilenceEndpoint()
-        checkWakeWordMatching()
+        checkFnControlUltronFlow()
         checkOpenCodeParsing()
         checkEscaping()
-        print("Orb HUD, wake word, and OpenCode prompt checks passed")
+        print("Orb HUD, Fn+Control Ultron, and OpenCode prompt checks passed")
     }
 
     static func checkOrbStateMachine() {
@@ -57,36 +56,29 @@ struct OrbHUDCheck {
         require(hud.phase == .idle, "A second turn also returns to idle")
     }
 
-    static func checkSilenceEndpoint() {
-        var endpointer = SilenceEndpointer()
-        require(!endpointer.observe(level: 0.01, at: 1.0), "Silence before speech does not end the capture")
-        require(!endpointer.observe(level: 0.4, at: 1.2), "Speech keeps the capture open")
-        require(!endpointer.observe(level: 0.02, at: 2.0), "Short silence after speech keeps listening")
-        require(endpointer.observe(level: 0.01, at: 2.51), "About 1.3 seconds of silence ends the command")
-        require(SilenceEndpointer().silenceSeconds == 1.3, "Wake-word command capture uses 1.3s silence endpointing")
-    }
-
-    static func checkWakeWordMatching() {
-        let heyUltron = WakeWordMatcher.match("Hey Ultron, open Spotify")
-        require(heyUltron?.command == "open Spotify", "Hey Ultron, open Spotify extracts the command")
-
-        let ultron = WakeWordMatcher.match("Ultron prompt opencode to fix tests")
-        require(ultron?.command == "prompt opencode to fix tests",
-                "Ultron prompt opencode to fix tests extracts the command")
-
-        let mixed = WakeWordMatcher.match("hey ghost, Open Spotify!")
-        require(mixed?.command.lowercased() == "open spotify", "Wake matching is case-insensitive and punctuation-safe")
-
-        let configured = WakeWordMatcher.match("Computer, what's the weather?", configuredPhrase: "Computer")
-        require(configured?.command.lowercased() == "what's the weather", "A custom wake phrase extracts the remainder")
-
-        require(WakeWordMatcher.match("open Spotify") == nil, "Speech without a wake word is ignored")
-        require(WakeWordMatcher.match("Hey Ghost")?.command.isEmpty == true, "A bare wake word arms command capture")
-        require(WakeWordMatcher.containsWakeWord("please Hey Ghost open chat"),
-                "Wake detection finds the phrase inside a partial transcript")
-        require(GhostbarVoiceSettings.defaults.wakeWordPhrase == "Hey Ghost", "The default wake phrase is Hey Ghost")
-        require(!GhostbarVoiceSettings.defaults.wakeWordEnabled, "Hands-free wake word stays opt-in")
+    static func checkFnControlUltronFlow() {
+        require(GhostbarVoiceSettings.defaults.fnHoldTrigger == .fnControl,
+                "Hold Fn + Control is the Ultron trigger")
         require(GhostbarVoiceSettings.defaults.voiceTalkBackEnabled, "Voice talk-back is enabled by default")
+        require(GhostbarVoiceSettings.defaults.fnHoldMode == .action,
+                "Fn + Control defaults to Voice-to-Action")
+
+        var hud = OrbHUDMachine()
+        hud.startListening(level: 0.2)
+        require(hud.phase.showsWaveform, "Holding Fn + Control shows the live mic waveform")
+        hud.updateTranscript("where is the button to open the grok bot")
+        require(hud.phase.label.contains("grok bot"), "Releasing Fn + Control shows the Whisper transcript in the pill")
+        hud.beginWorking("Finding on screen…")
+        require(hud.phase == .working(status: "Finding on screen…"),
+                "Nūs highlight work morphs the orb into counter-rotating rings")
+        require(hud.phase.showsRings, "Finding on screen uses the working rings")
+        hud.beginSpeaking()
+        require(hud.phase.showsSynapses, "Talk-back pulses orb synapses")
+        hud.finish("Right here — click Open Grok Bot")
+        require(hud.phase.label == "Right here — click Open Grok Bot",
+                "The orb shows the short Nūs pointer before fading out")
+        hud.reset()
+        require(hud.phase == .idle, "The Ultron orb returns to idle with no always-on wake listener")
     }
 
     static func checkOpenCodeParsing() {

@@ -52,7 +52,7 @@ enum HighlightLocator {
             if let action = HighlightActionParser.parse(result),
                let rect = HighlightResolver.resolveAppKitRect(action, elements: elements, capture: capture, screens: screens) {
                 let label = action.label.isEmpty ? (elements.first { $0.index == action.elementIndex }?.title ?? target) : action.label
-                let message = action.message.isEmpty ? "Highlighting \(label)." : action.message
+                let message = HighlightSpeech.pointer(label: label, modelMessage: action.message)
                 return HighlightHit(rect: clamp(rect, screens: screens), label: label, message: message)
             }
         } catch {
@@ -77,7 +77,8 @@ enum HighlightLocator {
         }
         guard let best, bestScore >= 0.5 else { return nil }
         let rect = PointerCoordinateMapper.axRectToAppKit(best.rect, screens: screens)
-        return HighlightHit(rect: clamp(rect, screens: screens), label: best.title, message: "Highlighting \(best.title).")
+        return HighlightHit(rect: clamp(rect, screens: screens), label: best.title,
+                            message: HighlightSpeech.pointer(label: best.title, modelMessage: ""))
     }
 
     private static func clamp(_ rect: RectD, screens: [ScreenGeometry]) -> RectD {

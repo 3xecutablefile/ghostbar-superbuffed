@@ -33,8 +33,23 @@ struct HighlightCheck {
         require(SpatialQuery.isSpatial("point to the save button"), "Point to routes to visual highlight")
         require(SpatialQuery.isSpatial("find the button to open Grok Bot"), "Find the button routes to visual highlight")
         require(SpatialQuery.isSpatial("highlight the Grok Bot button"), "Highlight requests take the visual path")
+        require(SpatialQuery.isSpatial("where is the button to open the grok bot"),
+                "Where is the button to open the grok bot is a Nūs query")
+        require(SpatialQuery.isSpatial("show me where settings is"), "Show me where settings is takes the highlight path")
+        require(SpatialQuery.isSpatial("point to the submit button"), "Point to the submit button takes the highlight path")
+        require(SpatialQuery.isSpatial("highlight the search bar"), "Highlight the search bar takes the highlight path")
+        require(SpatialQuery.isSpatial("how do I find the settings button"),
+                "How do I find UI controls takes the highlight path instead of text chat")
         require(VoiceActionRouter.plan(utterance: "show me the Grok Bot button", selectedText: "", appName: "Finder").kind == .point,
                 "Show-me questions do not stay in plain text chat")
+        require(VoiceActionRouter.plan(utterance: "how do I find the submit button", selectedText: "", appName: "Finder").kind == .point,
+                "How-do-I-find questions route to Nūs instead of plain text chat")
+        require(VoiceActionRouter.plan(utterance: "show me where settings is", selectedText: "", appName: "Finder").kind == .point,
+                "Show-me-where questions route to Nūs")
+        require(VoiceActionRouter.plan(utterance: "point to the submit button", selectedText: "", appName: "Finder").kind == .point,
+                "Point-to questions route to Nūs")
+        require(VoiceActionRouter.plan(utterance: "highlight the search bar", selectedText: "", appName: "Finder").kind == .point,
+                "Highlight-the-search-bar routes to Nūs")
         require(!SpatialQuery.isSpatial("where should I go for lunch?"), "Ordinary where questions stay conversational")
         require(!SpatialQuery.isSpatial("show me how photosynthesis works"), "Show-me explanations stay conversational")
         require(VoiceActionRouter.plan(utterance: "what does this error mean?", selectedText: "", appName: "Xcode").kind == .answer,
@@ -72,6 +87,26 @@ struct HighlightCheck {
         require(HighlightActionParser.parse(#"{"action":"highlight"}"#) == nil,
                 "Highlight JSON without an index or box is rejected")
         require(HighlightActionParser.parse("click on it") == nil, "Plain text is not a highlight action")
+
+        let prose = HighlightActionParser.parse("""
+            Sure, here is the control.
+            ```json
+            {"action":"highlight","elementIndex":4,"label":"Submit","message":"Right here — click Submit"}
+            ```
+            Hope that helps.
+            """)
+        require(prose?.elementIndex == 4 && prose?.label == "Submit",
+                "Fenced highlight JSON with surrounding prose still parses")
+
+        let pointOnly = HighlightActionParser.parse(
+            #"{"action":"highlight","x":240,"y":52,"label":"Search"}"#
+        )
+        require(pointOnly?.rect?.width == 72 && pointOnly?.rect?.height == 40,
+                "Point-only highlight coordinates get a 72×40 default box")
+        require(pointOnly?.rect?.midX == 240 && pointOnly?.rect?.midY == 52,
+                "Point-only x,y are treated as the highlight center")
+        require(HighlightSpeech.pointer(label: "Open Grok Bot", modelMessage: "") == "Right here — click Open Grok Bot",
+                "Missing model messages become a short spoken pointer")
     }
 
     static func checkCoordinateConversion() {
@@ -119,6 +154,23 @@ struct HighlightCheck {
         let fromPixels = HighlightResolver.resolveAppKitRect(pixels, elements: [], capture: capture, screens: screens)
         require(nearly(fromPixels?.x ?? -1, 720) && nearly(fromPixels?.maxY ?? -1, 900),
                 "Screenshot pixel boxes scale through the capture size onto AppKit points")
+
+        let leftElements = [
+            AXIndexedElement(index: 1, role: "AXButton", title: "Settings",
+                             rect: RectD(x: -1800, y: 40, width: 80, height: 24))
+        ]
+        let leftIndex = HighlightAction(elementIndex: 1, rect: nil, normalized: false,
+                                        label: "Settings", message: "")
+        let fromLeft = HighlightResolver.resolveAppKitRect(leftIndex, elements: leftElements, capture: capture, screens: screens)
+        require(nearly(fromLeft?.x ?? 0, -1800) && nearly(fromLeft?.y ?? -1, 836),
+                "Secondary-display AX frames convert onto that screen's AppKit coordinates")
+
+        let pointBox = HighlightActionParser.parse(#"{"action":"highlight","x":240,"y":52,"label":"Search"}"#)!
+        let fromPoint = HighlightResolver.resolveAppKitRect(pointBox, elements: [], capture: capture, screens: screens)
+        require(nearly(fromPoint?.width ?? -1, 72) && nearly(fromPoint?.height ?? -1, 40),
+                "Point-only boxes keep the 72×40 default size after AppKit mapping")
+        require(nearly(fromPoint?.midX ?? -1, 240) && nearly(fromPoint?.midY ?? -1, 848),
+                "Point-only Quartz centers convert onto AppKit coordinates")
     }
 
     static func checkCalloutClamping() {
