@@ -38,9 +38,7 @@ enum WakeWordMatcher {
             guard tokens.count >= phraseTokens.count else { continue }
             let head = tokens.prefix(phraseTokens.count).map { normalize($0) }
             guard head == phraseTokens else { continue }
-            let remainderTokens = tokens.dropFirst(phraseTokens.count)
-            let command = remainderTokens.joined(separator: " ")
-                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+            let command = originalRemainder(original, droppingTokens: phraseTokens.count)
             return WakeWordMatch(phrase: phrase, command: command)
         }
         return nil
@@ -79,8 +77,34 @@ enum WakeWordMatcher {
     }
 
     private static func tokenize(_ text: String) -> [String] {
-        text.split { character in
-            character.isWhitespace || character.isPunctuation || character.isSymbol
-        }.map(String.init).filter { !$0.isEmpty }
+        text.split { isSeparator($0) }.map(String.init).filter { !$0.isEmpty }
+    }
+
+    private static func originalRemainder(_ original: String, droppingTokens count: Int) -> String {
+        var index = original.startIndex
+        var dropped = 0
+        while dropped < count, index < original.endIndex {
+            while index < original.endIndex, isSeparator(original[index]) {
+                index = original.index(after: index)
+            }
+            guard index < original.endIndex else { break }
+            while index < original.endIndex, !isSeparator(original[index]) {
+                index = original.index(after: index)
+            }
+            dropped += 1
+        }
+        while index < original.endIndex, isSeparator(original[index]) {
+            index = original.index(after: index)
+        }
+        var remainder = String(original[index...])
+        while let last = remainder.last, last.isWhitespace || (last.isPunctuation && last != "'" && last != "’") {
+            remainder.removeLast()
+        }
+        return remainder.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func isSeparator(_ character: Character) -> Bool {
+        if character == "'" || character == "’" { return false }
+        return character.isWhitespace || character.isPunctuation || character.isSymbol
     }
 }
