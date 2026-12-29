@@ -12,6 +12,7 @@ enum VoiceActionKind: String {
     case taskAdd
     case taskShow
     case hands
+    case openCode
 }
 
 struct VoiceActionPlan: Equatable {
@@ -34,6 +35,9 @@ enum VoiceActionRouter {
         guard !instruction.isEmpty else { return VoiceActionPlan(kind: .answer, instruction: instruction) }
         if unsafe.contains(where: { lowered.contains($0) }) {
             return VoiceActionPlan(kind: .refuse, instruction: instruction)
+        }
+        if OpenCodePromptParser.parse(instruction) != nil {
+            return VoiceActionPlan(kind: .openCode, instruction: instruction)
         }
         if SpatialQuery.isSpatial(instruction) {
             return VoiceActionPlan(kind: .point, instruction: instruction)

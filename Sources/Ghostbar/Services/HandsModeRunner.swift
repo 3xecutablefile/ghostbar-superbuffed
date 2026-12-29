@@ -10,6 +10,7 @@ final class HandsModeRunner {
     private var confirmRisky = true
 
     var isRunning: Bool { loop.running }
+    var onStatus: ((String) -> Void)?
 
     func cancel() {
         loop.stopByUser()
@@ -43,7 +44,9 @@ final class HandsModeRunner {
             self?.loop.stopByUser()
         }
         abort.start()
-        pill.show(status: "Watching the screen… (\(loop.statusStepText))")
+        let watching = "Watching the screen… (\(loop.statusStepText))"
+        pill.show(status: watching)
+        onStatus?(watching)
         ScreenHighlightOverlay.shared.showHandsPointerAtCurrentCursor()
 
         var lastSummary = "Hands stopped before finishing."
@@ -54,7 +57,9 @@ final class HandsModeRunner {
             }
             guard let step = loop.beginStep() else { break }
             ScreenHighlightOverlay.shared.dismissHighlight()
-            pill.update("Watching the screen… (step \(step)/\(HandsLoop.maxSteps))")
+            let watching = "Watching the screen… (step \(step)/\(HandsLoop.maxSteps))"
+            pill.update(watching)
+            onStatus?(watching)
             let observation = await HandsObserver.observe()
             abort.noteSynthesizedCursor()
             if !loop.running { break }
@@ -103,14 +108,18 @@ final class HandsModeRunner {
                 break
             }
             if confirmRisky && action.isRisky {
-                pill.update("Confirm \(action.statusLabel)… (step \(step)/\(HandsLoop.maxSteps))")
+                let confirmStatus = "Confirm \(action.statusLabel)… (step \(step)/\(HandsLoop.maxSteps))"
+                pill.update(confirmStatus)
+                onStatus?(confirmStatus)
                 if !confirm(action) {
                     loop.stopByUser()
                     lastSummary = "Cancelled."
                     break
                 }
             }
+            let live = "\(action.statusLabel)…"
             pill.update("\(action.statusLabel)… (step \(step)/\(HandsLoop.maxSteps))")
+            onStatus?(live)
             let result = HandsExecutor.execute(action, capture: capture)
             abort.noteSynthesizedCursor()
             loop.record("\(step). \(action.kind.rawValue): \(result)")

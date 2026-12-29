@@ -18,6 +18,7 @@ struct GhostbarVoiceSettings: Equatable {
     var handsConfirmRisky = true
     var fnHoldMode = FnHoldMode.action
     var fnHoldTrigger = FnHoldTrigger.fnControl
+    var voiceTalkBackEnabled = true
 
     static let defaults = GhostbarVoiceSettings()
 }
@@ -101,6 +102,9 @@ enum OpenSuiteConfig {
             settings.fnHoldTrigger = .off
         }
 
+        if let value = defaults["voiceTalkBackEnabled"] as? Bool { settings.voiceTalkBackEnabled = value }
+        else if let value = bool(ghostbar?["voiceTalkBackEnabled"]) { settings.voiceTalkBackEnabled = value }
+
         return settings
     }
 
@@ -114,6 +118,7 @@ enum OpenSuiteConfig {
         if let mode = defaults.string(forKey: "dictationMode") { stored["dictationMode"] = mode }
         if let mode = defaults.string(forKey: "fnHoldMode") { stored["fnHoldMode"] = mode }
         if let trigger = defaults.string(forKey: "fnHoldTrigger") { stored["fnHoldTrigger"] = trigger }
+        if defaults.object(forKey: "voiceTalkBackEnabled") != nil { stored["voiceTalkBackEnabled"] = defaults.bool(forKey: "voiceTalkBackEnabled") }
         return resolve(defaults: stored, suite: load(from: suiteURL))
     }
 
@@ -141,6 +146,7 @@ enum OpenSuiteConfig {
         ghostbar["handsConfirmRisky"] = settings.handsConfirmRisky
         ghostbar["fnHoldMode"] = settings.fnHoldMode.rawValue
         ghostbar["fnHoldTrigger"] = settings.fnHoldTrigger.rawValue
+        ghostbar["voiceTalkBackEnabled"] = settings.voiceTalkBackEnabled
         root["ghostbar"] = ghostbar
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
